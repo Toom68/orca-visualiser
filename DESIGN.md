@@ -1,0 +1,123 @@
+# Orca Visualiser — Design System
+
+## Concept: the wire-service instrument
+
+A live operations readout typeset by someone who loves print. Think the wall of a
+newsroom or a trading floor built by a typographer: quiet graphite, paper-white ink,
+hairline rules, tabular data. **Color exists only as signal. Motion carries the life,
+never decoration.** The first version of this app looked like a movie control room —
+neon cyan on navy, glow, particles. Real instruments are flat, dense and quiet. That
+is what we are building.
+
+The user has seen and approved this direction explicitly (2026-12-11).
+
+## The five laws
+
+1. **No glow.** No `shadowBlur`, no radial-gradient halo sprites, no bloom, no
+   particles-for-atmosphere (the plankton field dies), no text-shadow halos, no
+   decorative radial washes in the background. Depth comes from line weight, opacity
+   layering and flat tonal steps.
+2. **Monochrome chrome; hue only as signal.** The interface frame — panels, labels,
+   controls, the wheel's structure — is grayscale. Hues appear exclusively where they
+   carry meaning: terminal/attention states, diff +/-, the stall alarm.
+3. **The stall is the loudest thing on screen.** Exactly one fully saturated color
+   exists in the system: the stall alarm orange. Nothing else may compete with it.
+4. **Flat chrome.** Panels are solid, squared (2px radius at most), separated by
+   1px hairlines. No rounded translucent cards, no box shadows, no glass effects
+   outside the liquid-glass controls island (which is a deliberate product feature).
+5. **Typography does the talking.** Sentence case everywhere. No tracked-out
+   uppercase micro-labels. Mono only for measurement: timestamps, numerals, hashes.
+   Middle-dot meta strings are banned — use spacing, alignment and hairlines.
+
+## Tokens
+
+```css
+--bg:          #0e0f10;   /* graphite, no blue anywhere */
+--bg-2:        #141517;   /* panel base, solid */
+--panel:       #141517;
+--line:        rgba(255,255,255,0.07);
+--line-strong: rgba(255,255,255,0.14);
+--text:        #e6e4df;   /* warm paper white */
+--dim:         #a3a29c;
+--faint:       #79786f;   /* meta text — must stay ≥4.5:1 on panel */
+```
+
+Semantic (all deliberately muted except the alarm):
+
+```
+working   #e6e4df   paper white — activity reads as brightness + motion, not hue
+idle      #6e6e6a   dim gray
+waiting   #c9a227   muted amber
+done      #58a67e   muted green
+failed    #cf5b57   muted red
+stall     #ff5c1f   HOT orange — the only saturated color in the app
+added     #58a67e   diff green
+removed   #cf5b57   diff red
+```
+
+Feed tags: neutral gray by default; only DONE green, FAIL red, STALL hot orange
+inherit hue. Mode badge: live = muted green dot, demo/stress = muted amber dot
+("this data is not real" is a warning), text sentence case.
+
+## Typography
+
+- **Bricolage Grotesque Variable** is the voice. Big numerals wght 650–720, headings
+  550–600, body/labels 450–500. Sentence case. No letterspacing tricks; if tracking
+  is used at all it stays within -0.02…0em.
+- **Martian Mono Variable** only for measurement: timestamps, numeric readouts,
+  commit counts, ids/hashes, the RAM chart axis. Never for panel titles, never for
+  decoration.
+- Stat labels sentence case ("Agents running" not "AGENTS RUNNING"). Numbers big and
+  confident — they are data, not decoration.
+- Feed tags may stay uppercase (they are log levels, i.e. data) but rendered as
+  hairline-outline chips, not colored fills.
+
+## The wheel (canvas)
+
+- Background: flat `--bg`. No radial wash behind the hub. No plankton/particles.
+- Orbit rings: 1px hairlines `rgba(255,255,255,0.05)`–`0.1`. Tick marks dimmer still.
+- Hub: flat disc one tonal step above bg, crisp 1px rim `--line-strong`, orca mark
+  flat paper white. No halo, no rotating dashed glow rings; if rotation is wanted for
+  life, use a single thin hairline arc segment traveling the rim at low opacity.
+- Agent nodes: flat discs, `--bg-2` fill, 1px rims. Working = bright rim
+  (`rgba(230,228,223,0.9)`); idle/done dim. Terminal/attention states get one small
+  colored mark at the node edge — nothing more.
+- Labels: grotesque, on small solid `--bg` backing plates (2px radius, ~85% opacity,
+  3–4px padding) instead of text-shadow halos.
+- Message lines: 1px paper-white at opacity scaled by recency. The traveling pulse is
+  a small crisp square or dot — never a glow sprite. Motion direction carries meaning.
+- Stall: hot orange rim + triangle + label plate tinted hot orange. Singularly loud.
+- Branch arcs: thin (1.5px) neutral arcs; +/- diff ticks muted green/red; the most
+  recently committed arc slightly brighter. No gradient sweeps.
+
+## Panels and layout
+
+- Solid `--bg-2` panels, 1px `--line` border, ≤2px radius, no shadows, no translucency.
+- The header is one strip separated by a hairline — no floating pill-boxes.
+- Middle-dot separators (`A · B · C`) are banned: use spacing, columns or hairlines.
+- Panel titles sentence case in grotesque 550+. `$ tail -f orca.log` may stay as-is —
+  it is literal content (a command), not a costume.
+- Browser surfaces carry the system: style the text selection (neutral, not cyan),
+  focus rings (neutral or stall-adjacent warmth), scrollbars.
+
+## Controls island
+
+The liquid-glass island stays — it is the user's chosen feature and the one tactile
+element in a flat world. Retheme it monochrome: frosted graphite glass, paper-white
+glyphs/text, no colored tint. State semantics inside controls (the mode tabs) follow
+the same rules as the rest.
+
+## RAM chart
+
+- Candles muted green/red (they are diff semantics). Wick 1px.
+- Grid lines hairline, axis labels mono dim.
+- Event markers keep semantic colors; stall marker hot orange.
+
+## Verification bar
+
+- `impeccable detect` zero findings at 1920×1080, 1440×900 and portrait.
+- Screenshots must read flat and quiet: squint test — the only saturated thing
+  visible anywhere should be a stall alarm (when present).
+- 60fps budget preserved: glow removal should *reduce* frame cost.
+- Reduced motion unchanged: no rotation, no pulses.
+```
