@@ -113,12 +113,40 @@ the same rules as the rest.
 - Grid lines hairline, axis labels mono dim.
 - Event markers keep semantic colors; stall marker hot orange.
 
-## Texture: ordered dithering — the one permitted texture
+## Texture: ordered dithering — the construction material (escalated 2026-12-11 evening)
 
-The instrument's single texture is **ordered (Bayer) dithering** — the tonal language
-of wire-service print, LED matrix meters and 1-bit instrumentation. It is how this
-system renders tonal transition now that smooth gradients are banned. The user asked
-for this explicitly (2026-12-11) and it is part of the approved direction.
+The instrument's texture is **ordered (Bayer) dithering** — the tonal language of
+wire-service print, LED matrix meters and 1-bit instrumentation. **The user has
+escalated this: dither is no longer an accent but the primary construction material
+of the wheel — target roughly 80% of the visual field reading as dot-matrix print.**
+"Very terminal." The wheel is a dot-matrix instrument display; the clean-type panels
+are the readout bezel around it.
+
+What this means — the wheel's graphics are drawn FROM dots, not drawn smooth and
+textured after:
+
+- **Orbit rings**: dotted arcs — evenly spaced discrete dots, never continuous strokes.
+- **Agent nodes**: halftone discs constructed of dots. **Density is data**: working
+  nodes render dense and bright, idle nodes sparse and dim, done/dormant sparser
+  still. The dither pattern encodes liveness — instrumentation, not decoration.
+- **The hub orca mark and any brand marks**: halftone plates, like the onboarding
+  artwork — never smooth-shaded.
+- **Message lines**: dotted streams; the traveling pulse is a small cluster of dots.
+- **Branch arcs**: dotted arcs; +/- diff ticks stay muted green/red dots.
+- **Hub recess and tonal steps**: Bayer transition bands as before.
+
+The anchors that DO NOT change (these keep it an instrument instead of a screensaver):
+
+- **All type stays clean** — canvas labels, HUD numerals, panel text. Legibility is
+  the bezel. The two sanctioned dot-matrix-type exceptions (mode badge, media
+  readout) remain the only dithered type.
+- **The stall alarm stays pure flat hot orange** — no dither, no texture. The one
+  loud thing must not dissolve into print.
+- **Panels keep their flat solid chrome** — the dither lives in the instrument
+  faces (wheel, RAM meter, badges, artwork), the bezel stays machined.
+- The dither never animates; data moves through it. Integer device pixels, cached
+  Bayer tiles, zero moiré at 1x and 2x, frame budget held — dot construction must
+  cost no more than the smooth primitives it replaces (sprite cache, batching).
 
 Where it lives:
 
