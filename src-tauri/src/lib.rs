@@ -1,10 +1,13 @@
 mod bridge;
 
 use bridge::{
+    configure_settings_path, current_machine_settings as bridge_current_machine_settings,
     devin_default_model as bridge_devin_default_model, devin_max_row_id as bridge_devin_max_row_id,
     devin_sessions as bridge_devin_sessions, devin_usage_since as bridge_devin_usage_since,
-    devin_usage_totals as bridge_devin_usage_totals, read_source_sync, DevinSessionRow,
-    DevinUsageRow, DevinUsageTotal, SourceRequest, SourceResult,
+    devin_usage_totals as bridge_devin_usage_totals, machine_status_sync,
+    read_source_sync, save_machine_settings as bridge_save_machine_settings,
+    validate_machine_settings_input, DevinSessionRow, DevinUsageRow, DevinUsageTotal,
+    MachineSettings, MachineStatus, SourceRequest, SourceResult,
 };
 
 #[tauri::command]
@@ -51,11 +54,45 @@ async fn devin_default_model() -> Option<String> {
         .unwrap_or(None)
 }
 
+#[tauri::command]
+async fn machine_status(force: Option<bool>) -> Result<MachineStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || machine_status_sync(force.unwrap_or(false)))
+        .await
+        .map_err(|error| format!("machine status task failed: {error}"))
+}
+
+#[tauri::command]
+async fn machine_settings() -> MachineSettings {
+    tauri::async_runtime::spawn_blocking(bridge_current_machine_settings)
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn save_machine_settings(settings: MachineSettings) -> Result<MachineStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let validated = validate_machine_settings_input(&settings)?;
+        bridge_save_machine_settings(&validated)?;
+        bridge::devin_db::invalidate_default_db();
+        bridge::exe::invalidate(bridge::exe::Executable::Orca);
+        bridge::machine::invalidate_machine_status();
+        Ok(machine_status_sync(true))
+    })
+    .await
+    .map_err(|error| format!("save machine settings task failed: {error}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .setup(|app| {
+            use tauri::Manager;
+            let config_dir = app.path().app_config_dir()?;
+            configure_settings_path(config_dir.join("machine-settings.json"));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             read_source,
             devin_max_row_id,
@@ -63,6 +100,9 @@ pub fn run() {
             devin_usage_totals,
             devin_usage_since,
             devin_default_model,
+            machine_status,
+            machine_settings,
+            save_machine_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Orca Visualiser");

@@ -3,10 +3,11 @@ import { bucketCandles, niceTicks } from './candles';
 import { damp, clamp } from './ease';
 import { mono } from './fonts';
 import { MARKER_HEX } from './palette';
+import { BAYER4, densityLevel } from './dither';
 
 const GB = 1024 ** 3;
-const UP = '#58a67e';
-const DOWN = '#cf5b57';
+const UP = '#6f987f';
+const DOWN = '#aa6f68';
 
 /** RAM candles with start/done/fail/stall markers. Plain Canvas 2D, redrawn at ~30 fps. */
 export class RamChart {
@@ -178,8 +179,19 @@ export class RamChart {
       ctx.stroke();
       const top = Math.min(yo, yc);
       const bh = Math.max(2, Math.abs(yc - yo));
-      ctx.globalAlpha = up ? 0.95 : 0.78;
-      ctx.fillRect(x - bw / 2, top, bw, bh);
+      const density = densityLevel(c.close - yMin, yMax - yMin) / 16;
+      const x0 = Math.floor(x - bw / 2);
+      const x1 = Math.ceil(x + bw / 2);
+      const y0 = Math.floor(top);
+      const y1 = Math.ceil(top + bh);
+      ctx.fillStyle = col;
+      ctx.globalAlpha = up ? 0.88 : 0.74;
+      for (let yy = y0; yy < y1; yy += 2) {
+        for (let xx = x0; xx < x1; xx += 2) {
+          const threshold = (BAYER4[Math.floor(yy / 2) % 4]![Math.floor(xx / 2) % 4]! + 0.5) / 16;
+          if (density >= threshold) ctx.fillRect(xx, yy, 1, 1);
+        }
+      }
       ctx.globalAlpha = 1;
     }
 

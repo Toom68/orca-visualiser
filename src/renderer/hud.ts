@@ -3,6 +3,7 @@ import type { StageRefs } from './dom';
 import { easeOutCubic } from './ease';
 import { NA, agentName, formatAgo, formatGb, formatInt, modeBadge, taskPhase, truncate, type TaskPhase } from './format';
 import { OUTCOME_WORD } from './palette';
+import { dotMatrixTextSprite } from './dither';
 
 const TWEEN_MS = 700;
 
@@ -114,7 +115,11 @@ export class Hud {
   setMode(mode: VizState['mode'] | null): void {
     const b = modeBadge(mode);
     this.refs.badge.dataset.kind = b.kind;
-    this.refs.badgeText.textContent = b.text;
+    this.refs.badgeText.setAttribute('aria-label', b.text);
+    if (this.refs.badgeText.dataset.label !== b.text) {
+      this.refs.badgeText.dataset.label = b.text;
+      this.refs.badgeText.replaceChildren(dotMatrixTextSprite(b.text, '#a3a29c'));
+    }
   }
 
   setState(state: VizState, now: number): void {

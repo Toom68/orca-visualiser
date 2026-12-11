@@ -56,6 +56,7 @@ export function buildStage(root: HTMLElement): StageRefs {
       <span class="brand-name">Orca Visualiser</span>
     </div>
     <div class="mode-badge" data-kind="none" role="status"><span class="mode-dot"></span><span class="mode-text">Connecting</span></div>
+    <button class="machine-settings-button" type="button" title="Machine settings">machine</button>
     <div class="health" aria-live="polite"></div>
     <div class="run-title" aria-live="polite"></div>
     <div class="controls-host"></div>

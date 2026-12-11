@@ -2,13 +2,13 @@ import { mountControls, notifyUpdate, type RecordChoice } from './controls';
 import { createRenderer, parseRecord, type Renderer } from './renderer';
 import { createSource } from './sources';
 import { initUpdater } from './updater';
-import type { DataMode, StreamMessage, VizSource } from './shared/contract';
+import type { CollectorCapabilities, DataMode, StreamMessage, VizSource } from './shared/contract';
 
 export interface App {
   destroy(): void;
 }
 
-export function startApp(root: HTMLElement, initialMode: DataMode): App {
+export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?: CollectorCapabilities): App {
   const params = new URLSearchParams(window.location.search);
   let record: RecordChoice | null = parseRecord(params.get('record'));
   let mode: DataMode = initialMode;
@@ -69,7 +69,7 @@ export function startApp(root: HTMLElement, initialMode: DataMode): App {
     generation += 1;
     source?.stop();
     renderer.reset();
-    source = createSource(mode);
+    source = createSource(mode, capabilities);
     renderer.setSourceMode(source.mode);
     source.setPinnedRun(pinned);
     source.start(handle(generation));

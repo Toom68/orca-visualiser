@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Bridge, DevinSessionRow, DevinUsageRow, DevinUsageTotal, SourceRequest, SourceResult, StreamMessage } from '../shared/contract';
+import type { Bridge, DevinSessionRow, DevinUsageRow, DevinUsageTotal, MachineSettings, MachineStatus, SourceRequest, SourceResult, StreamMessage } from '../shared/contract';
+import { machineStatusExample } from '../onboarding/machine-examples';
 import { createCollector, type CollectorClock, type CollectorTimers } from './collector';
 
 class ManualClock implements CollectorClock {
@@ -229,6 +230,18 @@ class TestBridge implements Bridge {
   devinDefaultModel(): Promise<string | null> {
     return this.tracked('devinDefaultModel', () => 'swe-2-1-max');
   }
+
+  machineStatus(_force = false): Promise<MachineStatus> {
+    return Promise.resolve(machineStatusExample('healthy'));
+  }
+
+  machineSettings(): Promise<MachineSettings> {
+    return Promise.resolve({});
+  }
+
+  saveMachineSettings(_settings: MachineSettings): Promise<MachineStatus> {
+    return Promise.resolve(machineStatusExample('healthy'));
+  }
 }
 
 function harness() {
@@ -391,6 +404,36 @@ describe('git worktree paths', () => {
     const snapshot = lastSnapshot(messages);
     if (snapshot?.kind === 'snapshot') {
       expect(snapshot.state.sources.git.ok).toBe(false);
+    }
+    collector.stop();
+  });
+});
+
+describe('partial provisioning degradation', () => {
+  it('does not poll git or Devin when the machine probe marks them unavailable', async () => {
+    const clock = new ManualClock();
+    const timers = new ManualTimers(clock);
+    const bridge = new TestBridge(clock);
+    const messages: StreamMessage[] = [];
+    const collector = createCollector({
+      bridge,
+      mode: 'live',
+      clock,
+      timers,
+      random: () => 0,
+      capabilities: { git: false, devin: false },
+    });
+    collector.start((message) => messages.push(message));
+    await timers.advance(6_000);
+    expect(bridge.readRequests.some((request) => request.source === 'gitStats')).toBe(false);
+    expect(bridge.readRequests.some((request) => request.source === 'devinModels')).toBe(false);
+    expect(bridge.usageSinceAfter).toEqual([]);
+    const snapshot = [...messages].reverse().find((message) => message.kind === 'snapshot');
+    if (snapshot?.kind === 'snapshot') {
+      expect(snapshot.state.sources.git.ok).toBe(true);
+      expect(snapshot.state.sources.git.lastError).toContain('n/a');
+      expect(snapshot.state.sources.devin.ok).toBe(true);
+      expect(snapshot.state.sources.devin.lastError).toContain('n/a');
     }
     collector.stop();
   });

@@ -1,4 +1,5 @@
-import type { Bridge, DevinSessionRow, DevinUsageRow, DevinUsageTotal, SourceRequest, SourceResult } from '../shared/contract';
+import type { Bridge, DevinSessionRow, DevinUsageRow, DevinUsageTotal, MachineSettings, MachineStatus, SourceRequest, SourceResult } from '../shared/contract';
+import { machineStatusExample } from '../onboarding/machine-examples';
 import type { CollectorClock } from '../collector/collector';
 import {
   DEMO_LOOP_MS,
@@ -134,6 +135,18 @@ export class FixtureBridge implements Bridge {
 
   async devinDefaultModel(): Promise<string | null> {
     return 'swe-2-1-max';
+  }
+
+  async machineStatus(_force = false): Promise<MachineStatus> {
+    return machineStatusExample('healthy');
+  }
+
+  async machineSettings(): Promise<MachineSettings> {
+    return {};
+  }
+
+  async saveMachineSettings(_settings: MachineSettings): Promise<MachineStatus> {
+    return machineStatusExample('healthy');
   }
 }
 

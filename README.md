@@ -67,6 +67,31 @@ All three run the *same* collector pipeline (parse → normalize → stall detec
 diff → events); only the data bridge differs. Demo/stress can never be mistaken for
 live data: the badge reads the source's own mode.
 
+## Use it with your own Orca
+
+Orca Visualiser is a local observer for the machine it runs on. It needs:
+
+- **Orca desktop/CLI** installed and usable (`orca` on macOS/Windows, `orca-ide` on Linux).
+  Install it from [orca.dev/download](https://orca.dev/download). The app verifies CLI
+  command shapes against Orca **1.4.292**; older versions are treated as unverified and
+  degrade honestly instead of crashing.
+- **git** if you want branch arcs and committed line counts.
+- **Devin's local `sessions.db`** if you want token and spend data. Missing or unreadable
+  data is shown as `n/a` while the healthy sources keep running.
+
+The app is **read-only and local-only**. It never writes to Orca, git, or Devin's database;
+it executes fixed argument arrays without a shell, opens SQLite read-only with query-only
+mode, and does not send your paths, sessions, usage, or repository data anywhere.
+
+On first launch the app probes the machine once, caches that probe, and explains exactly
+where it looked if something is missing. You can open demo mode in one click, re-check after
+installing Orca, or point the app at a non-standard installation. Settings persist in the
+Tauri app config directory as `machine-settings.json` — never in browser `localStorage`.
+An Orca binary override is accepted only after the exact file executes `--version`
+successfully; it is passed as a path plus fixed argv, never interpolated into shell text.
+A Devin data override may point at the data directory, the `cli` directory, or a
+`sessions.db` file directly.
+
 ## Honest-data engineering
 
 - The Rust bridge executes a fixed allowlist of **read-only** Orca/git commands —

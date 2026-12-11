@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+use super::settings::current_machine_settings;
+
 const MAX_ROW_ID_SQL: &str = "SELECT COALESCE(MAX(row_id), 0) FROM message_nodes;";
 
 const SESSIONS_SQL: &str =
@@ -278,6 +280,36 @@ fn default_config_candidates() -> Vec<PathBuf> {
     Vec::new()
 }
 
+fn override_data_dir() -> Option<PathBuf> {
+    current_machine_settings().devin_data_dir.map(PathBuf::from)
+}
+
+pub(crate) fn devin_db_candidates() -> Vec<PathBuf> {
+    if let Some(data_dir) = override_data_dir() {
+        if data_dir.file_name().is_some_and(|name| name == "sessions.db") {
+            return vec![data_dir];
+        }
+        return vec![
+            data_dir.join("sessions.db"),
+            data_dir.join("cli").join("sessions.db"),
+        ];
+    }
+    default_db_candidates()
+}
+
+pub(crate) fn devin_config_candidates() -> Vec<PathBuf> {
+    if let Some(data_dir) = override_data_dir() {
+        let mut candidates = vec![data_dir.join("config.json")];
+        if data_dir.file_name().is_some_and(|name| name == "cli") {
+            if let Some(parent) = data_dir.parent() {
+                candidates.push(parent.join("config.json"));
+            }
+        }
+        return candidates;
+    }
+    default_config_candidates()
+}
+
 struct DefaultDbState {
     db: Option<DevinDb>,
 }
@@ -288,8 +320,15 @@ fn default_db_state() -> &'static Mutex<DefaultDbState> {
     DEFAULT_DB.get_or_init(|| Mutex::new(DefaultDbState { db: None }))
 }
 
+pub fn invalidate_default_db() {
+    default_db_state()
+        .lock()
+        .expect("devin db mutex poisoned")
+        .db = None;
+}
+
 fn open_default_db() -> Result<DevinDb, String> {
-    let candidates = default_db_candidates();
+    let candidates = devin_db_candidates();
     for path in candidates {
         if path.is_file() {
             return DevinDb::open_path(&path)
@@ -353,7 +392,7 @@ pub fn devin_usage_since(after_row_id: i64, limit: i64) -> Vec<DevinUsageRow> {
 }
 
 pub fn devin_default_model() -> Option<String> {
-    for path in default_config_candidates() {
+    for path in devin_config_candidates() {
         let Ok(contents) = std::fs::read_to_string(&path) else {
             continue;
         };

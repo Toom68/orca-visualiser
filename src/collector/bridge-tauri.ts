@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 
-import type { Bridge, DevinSessionRow, DevinUsageRow, DevinUsageTotal, SourceRequest, SourceResult } from '../shared/contract';
+import type { Bridge, DevinSessionRow, DevinUsageRow, DevinUsageTotal, MachineSettings, MachineStatus, SourceRequest, SourceResult } from '../shared/contract';
 
 export function createTauriBridge(): Bridge {
   return {
@@ -21,6 +21,15 @@ export function createTauriBridge(): Bridge {
     },
     devinDefaultModel(): Promise<string | null> {
       return invoke<string | null>('devin_default_model');
+    },
+    machineStatus(force = false): Promise<MachineStatus> {
+      return invoke<MachineStatus>('machine_status', { force });
+    },
+    machineSettings(): Promise<MachineSettings> {
+      return invoke<MachineSettings>('machine_settings');
+    },
+    saveMachineSettings(settings: MachineSettings): Promise<MachineStatus> {
+      return invoke<MachineStatus>('save_machine_settings', { settings });
     },
   };
 }

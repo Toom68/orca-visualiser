@@ -207,10 +207,28 @@
           "markdownDescription": "Enables the devin_usage_totals command without any pre-configured scope."
         },
         {
+          "description": "Enables the machine_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-machine-settings",
+          "markdownDescription": "Enables the machine_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the machine_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-machine-status",
+          "markdownDescription": "Enables the machine_status command without any pre-configured scope."
+        },
+        {
           "description": "Enables the read_source command without any pre-configured scope.",
           "type": "string",
           "const": "allow-read-source",
           "markdownDescription": "Enables the read_source command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the save_machine_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-save-machine-settings",
+          "markdownDescription": "Enables the save_machine_settings command without any pre-configured scope."
         },
         {
           "description": "Denies the devin_default_model command without any pre-configured scope.",
@@ -243,10 +261,28 @@
           "markdownDescription": "Denies the devin_usage_totals command without any pre-configured scope."
         },
         {
+          "description": "Denies the machine_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-machine-settings",
+          "markdownDescription": "Denies the machine_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the machine_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-machine-status",
+          "markdownDescription": "Denies the machine_status command without any pre-configured scope."
+        },
+        {
           "description": "Denies the read_source command without any pre-configured scope.",
           "type": "string",
           "const": "deny-read-source",
           "markdownDescription": "Denies the read_source command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_machine_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-save-machine-settings",
+          "markdownDescription": "Denies the save_machine_settings command without any pre-configured scope."
         },
         {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",

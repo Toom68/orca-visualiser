@@ -302,6 +302,77 @@ export interface DevinUsageRow {
   toolNames: string[];
 }
 
+export type MachineProbeState = 'ok' | 'missing' | 'unusable' | 'below-minimum';
+export type DiscoverySource = 'override' | 'path' | 'standard' | 'login-shell';
+
+export interface LookedPath {
+  kind: string;
+  path: string;
+  outcome: string;
+}
+
+export interface ExecutableProbe {
+  state: MachineProbeState;
+  found: boolean;
+  usable: boolean;
+  version: string | null;
+  runtimeVersion: string | null;
+  runtimeState: string | null;
+  path: string | null;
+  source: DiscoverySource | null;
+  looked: LookedPath[];
+  error: string | null;
+}
+
+export interface DevinDbProbe {
+  state: MachineProbeState;
+  found: boolean;
+  readable: boolean;
+  path: string | null;
+  looked: LookedPath[];
+  error: string | null;
+}
+
+export type RemoteListState = 'ok' | 'unavailable' | 'not-probed';
+export type RemoteReachability = 'reachable' | 'unreachable' | 'unknown';
+
+export interface RemoteEnvironmentStatus {
+  id: string;
+  name: string;
+  state: RemoteReachability;
+  version: string | null;
+  detail: string | null;
+  probed: boolean;
+}
+
+export interface RemoteEnvironmentsProbe {
+  state: RemoteListState;
+  error: string | null;
+  environments: RemoteEnvironmentStatus[];
+}
+
+export interface CollectorCapabilities {
+  git?: boolean;
+  devin?: boolean;
+}
+
+export interface MachineSettings {
+  orcaBinary?: string | null;
+  devinDataDir?: string | null;
+}
+
+export interface MachineStatus {
+  checkedAtMs: number;
+  elapsedMs: number;
+  minimumOrcaVersion: string;
+  minimumVersionReason: string;
+  orca: ExecutableProbe;
+  git: ExecutableProbe;
+  devinDb: DevinDbProbe;
+  remotes: RemoteEnvironmentsProbe;
+  settings: MachineSettings;
+}
+
 export interface Bridge {
   readSource(req: SourceRequest): Promise<SourceResult>;
   devinMaxRowId(): Promise<number>;
@@ -309,4 +380,7 @@ export interface Bridge {
   devinUsageTotals(sessionId: string, upToRowId: number): Promise<DevinUsageTotal[]>;
   devinUsageSince(afterRowId: number, limit: number): Promise<DevinUsageRow[]>;
   devinDefaultModel(): Promise<string | null>;
+  machineStatus(force?: boolean): Promise<MachineStatus>;
+  machineSettings(): Promise<MachineSettings>;
+  saveMachineSettings(settings: MachineSettings): Promise<MachineStatus>;
 }

@@ -77,10 +77,10 @@ export const agentName = (state: VizState | null, id: string | null): string => 
 };
 
 export const modeBadge = (mode: VizState['mode'] | null): { text: string; kind: 'live' | 'demo' | 'stress' | 'none' } => {
-  if (mode === 'live') return { text: 'Live', kind: 'live' };
-  if (mode === 'demo') return { text: 'Demo, replaying fixtures', kind: 'demo' };
-  if (mode === 'stress') return { text: 'Stress test, synthetic data', kind: 'stress' };
-  return { text: 'Connecting', kind: 'none' };
+  if (mode === 'live') return { text: 'LIVE', kind: 'live' };
+  if (mode === 'demo') return { text: 'DEMO · REPLAYING FIXTURES', kind: 'demo' };
+  if (mode === 'stress') return { text: 'STRESS · SYNTHETIC DATA', kind: 'stress' };
+  return { text: 'CONNECTING', kind: 'none' };
 };
 
 export type TaskPhase = 'active' | 'pending' | 'done' | 'failed' | 'other';

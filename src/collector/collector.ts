@@ -1,6 +1,7 @@
 import {
   CONTRACT_VERSION,
   type Bridge,
+  type CollectorCapabilities,
   type DataMode,
   type DevinSessionRow,
   type DevinUsageRow,
@@ -52,6 +53,7 @@ export interface CreateCollectorOptions {
   timers?: CollectorTimers;
   pinnedRunId?: string | null;
   random?: () => number;
+  capabilities?: CollectorCapabilities;
 }
 
 interface Poller {
@@ -143,6 +145,13 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
   const events: VizEvent[] = [];
   const timersInFlight = new Set<unknown>();
   const statuses = defaultStatuses();
+  const capabilities = { git: true, devin: true, ...options.capabilities };
+  if (!capabilities.git) {
+    statuses.git = { ok: true, lastOkMs: null, lastError: 'n/a: git unavailable', latencyMs: null };
+  }
+  if (!capabilities.devin) {
+    statuses.devin = { ok: true, lastOkMs: null, lastError: 'n/a: Devin database unavailable', latencyMs: null };
+  }
 
   const agentsData: { value: OrcaAgent[] } = { value: [] };
   const runsData: { value: OrcaRun[] } = { value: [] };
@@ -599,11 +608,15 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
   addPoller('inbox', 'inbox', 3_000, false, pollInbox);
   addPoller('tasks', 'tasks', 5_000, false, pollTasks);
   addPoller('memory', 'memory', 5_000, false, pollMemory);
-  addPoller('git', 'git', 10_000, false, pollGit);
-  addPoller('devinSessions', 'devin', 15_000, false, pollDevinSessions);
-  addPoller('devinUsage', 'devin', 5_000, false, pollDevinUsage);
+  if (capabilities.git) {
+    addPoller('git', 'git', 10_000, false, pollGit);
+  }
+  if (capabilities.devin) {
+    addPoller('devinSessions', 'devin', 15_000, false, pollDevinSessions);
+    addPoller('devinUsage', 'devin', 5_000, false, pollDevinUsage);
+    addPoller('devinModels', 'devin', 30 * 60_000, true, pollDevinModels);
+  }
   addPoller('workerShow', 'workers', 5_000, false, pollWorkerShows);
-  addPoller('devinModels', 'devin', 30 * 60_000, true, pollDevinModels);
 
   return {
     mode: options.mode,

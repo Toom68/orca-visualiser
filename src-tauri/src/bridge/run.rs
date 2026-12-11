@@ -118,6 +118,14 @@ fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Result<Option<Exit
 }
 
 pub fn run_process(program: &Path, args: &[String]) -> Result<ProcessOutput, String> {
+    run_process_with_timeout(program, args, TIMEOUT)
+}
+
+pub fn run_process_with_timeout(
+    program: &Path,
+    args: &[String],
+    timeout: Duration,
+) -> Result<ProcessOutput, String> {
     let _permit = PROCESS_SEMAPHORE.acquire();
     let mut command = Command::new(program);
     command.args(args);
@@ -136,7 +144,7 @@ pub fn run_process(program: &Path, args: &[String]) -> Result<ProcessOutput, Str
         .take()
         .map(|stderr| read_capped(stderr, STDERR_CAP_BYTES));
 
-    let status = wait_with_timeout(&mut child, TIMEOUT)?;
+    let status = wait_with_timeout(&mut child, timeout)?;
     let timed_out = status.is_none();
     if timed_out {
         let _ = child.kill();

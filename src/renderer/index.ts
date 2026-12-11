@@ -222,6 +222,7 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
   return {
     controlsHost: refs.controlsHost,
     setSourceMode(mode) {
+      refs.stage.dataset.sourceMode = mode ?? 'none';
       hud.setMode(mode);
     },
     setState(state) {
