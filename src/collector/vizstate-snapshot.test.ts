@@ -70,6 +70,7 @@ function state(generatedAtMs: number): VizState {
     branches: [],
     tasks: [],
     messages: [],
+    personActivity: [],
     latestReport: null,
     stats: {
       agentsRunning: 0,
