@@ -1,0 +1,901 @@
+import {
+  CONTRACT_VERSION,
+  type AgentNode,
+  type AgentState,
+  type BranchNode,
+  type CommitInfo,
+  type DataMode,
+  type DevinSessionRow,
+  type DevinUsageRow,
+  type DevinUsageTotal,
+  type GitStatsRaw,
+  type MessageEdge,
+  type RamPoint,
+  type Report,
+  type SourceName,
+  type SourceStatus,
+  type SpendEstimate,
+  type Stats,
+  type TaskInfo,
+  type TokenUsage,
+  type ToolCounts,
+  type VizState,
+} from '../shared/contract';
+import { estimateSpend, modelLabel, type ModelCatalog, type UsageTotalLike } from './models';
+import type { OrcaAgent, OrcaInboxMessage, OrcaMemory, OrcaRun, OrcaTask, OrcaWorker, OrcaWorkerShow } from './parse';
+import { redact } from './redact';
+import { StallTracker } from './stall';
+
+export interface NormalizeRaw {
+  agents?: OrcaAgent[];
+  runs?: OrcaRun[];
+  workers?: OrcaWorker[];
+  workersByRun?: Record<string, OrcaWorker[]> | Map<string, OrcaWorker[]>;
+  tasks?: OrcaTask[];
+  tasksByRun?: Record<string, OrcaTask[]> | Map<string, OrcaTask[]>;
+  messages?: OrcaInboxMessage[];
+  inboxByRun?: Record<string, OrcaInboxMessage[]> | Map<string, OrcaInboxMessage[]>;
+  workerShows?: Record<string, OrcaWorkerShow> | Map<string, OrcaWorkerShow>;
+  memory?: OrcaMemory | null;
+  memoryObservedAtMs?: number | null;
+  gitStats?: Record<string, GitStatsRaw | null> | Map<string, GitStatsRaw | null>;
+  devinSessions?: DevinSessionRow[];
+  devinUsageTotals?: Record<string, DevinUsageTotal[]> | Map<string, DevinUsageTotal[]>;
+  devinUsageRows?: DevinUsageRow[];
+  devinModels?: ModelCatalog | null;
+  devinDefaultModel?: string | null;
+}
+
+export interface NormalizeOptions {
+  mode?: DataMode;
+  pinnedRunId?: string | null;
+  stallTracker?: StallTracker;
+  observationStartedAtMs?: number | null;
+  sources?: Partial<Record<SourceName, SourceStatus>>;
+}
+
+interface WorkerGroup {
+  id: string;
+  terminal: string | null;
+  workspace: string | null;
+  host: string;
+  workers: OrcaWorker[];
+}
+
+interface EffectiveWorker {
+  worker: OrcaWorker;
+  show: OrcaWorkerShow | null;
+  state: string;
+  stage: string | null;
+  liveness: string | null;
+  terminal: string | null;
+  workspace: string | null;
+  settled: boolean;
+  waitingOnHuman: boolean;
+}
+
+interface SessionUsage {
+  tokens: TokenUsage | null;
+  tools: ToolCounts | null;
+  spendUsd: number | null;
+  usageByModel: Map<string, TokenUsage>;
+}
+
+const SOURCE_NAMES: SourceName[] = ['agents', 'runs', 'workers', 'tasks', 'inbox', 'memory', 'git', 'devin'];
+const trackerByState = new WeakMap<VizState, StallTracker>();
+
+function lookup<T>(input: Record<string, T> | Map<string, T> | undefined, key: string): T | undefined {
+  if (!input) {
+    return undefined;
+  }
+  return input instanceof Map ? input.get(key) : input[key];
+}
+
+function normalizePathKey(path: string): string {
+  return path.replace(/\\/g, '/').replace(/\/+$/g, '').toLowerCase();
+}
+
+function splitWorktreeId(worktreeId: string | null): { repoId: string | null; path: string | null } {
+  if (!worktreeId) {
+    return { repoId: null, path: null };
+  }
+  const index = worktreeId.indexOf('::');
+  if (index < 0) {
+    return { repoId: null, path: worktreeId };
+  }
+  return { repoId: worktreeId.slice(0, index), path: worktreeId.slice(index + 2) };
+}
+
+function samePath(left: string | null | undefined, right: string | null | undefined): boolean {
+  return Boolean(left && right && normalizePathKey(left) === normalizePathKey(right));
+}
+
+function pathBasename(path: string): string {
+  const normalized = path.replace(/\\/g, '/').replace(/\/+$/g, '');
+  return normalized.slice(normalized.lastIndexOf('/') + 1) || normalized;
+}
+
+export function mapAgentState(rawState: string | null | undefined): AgentState {
+  const state = (rawState ?? '').toLowerCase();
+  if (['running', 'working', 'active', 'busy'].includes(state)) {
+    return 'working';
+  }
+  if (['starting', 'pending', 'queued', 'dispatched', 'assigned'].includes(state)) {
+    return 'idle';
+  }
+  if (['blocked', 'waiting', 'needs_input', 'waiting_on_human'].includes(state)) {
+    return 'waiting';
+  }
+  if (['succeeded', 'completed', 'done', 'settled'].includes(state)) {
+    return 'done';
+  }
+  if (['failed', 'error', 'lost', 'exited', 'cancelled', 'abandoned', 'stopped'].includes(state)) {
+    return 'failed';
+  }
+  return 'unknown';
+}
+
+function isFailedStatus(status: string): boolean {
+  return ['failed', 'error', 'cancelled', 'abandoned', 'stopped'].includes(status.toLowerCase());
+}
+
+function isCompletedStatus(status: string): boolean {
+  return ['completed', 'complete', 'done', 'succeeded'].includes(status.toLowerCase());
+}
+
+function isSettledEffective(state: string | null, stage: string | null): boolean {
+  if ((stage ?? '').toLowerCase() === 'settled') {
+    return true;
+  }
+  const mapped = mapAgentState(state);
+  return mapped === 'done' || mapped === 'failed';
+}
+
+function newestSessions(sessions: DevinSessionRow[]): DevinSessionRow[] {
+  return [...sessions].sort((left, right) => right.lastActivityAtSec - left.lastActivityAtSec);
+}
+
+function sessionForDispatchIds(sessions: DevinSessionRow[], dispatchIds: string[]): DevinSessionRow | null {
+  const wanted = new Set(dispatchIds);
+  return newestSessions(sessions.filter((session) => session.firstUserDispatchIds.some((id) => wanted.has(id))))[0] ?? null;
+}
+
+function normalizedModelName(value: string): string {
+  return value.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function modelFromTitle(title: string | null, models: ModelCatalog | null | undefined): string | null {
+  if (!title || !models) {
+    return null;
+  }
+  const match = /\(([^()]+)\)\s*$/.exec(title);
+  const suffix = match?.[1]?.trim();
+  if (!suffix) {
+    return null;
+  }
+  const normalized = normalizedModelName(suffix);
+  for (const [id, info] of models) {
+    if (normalizedModelName(id) === normalized || normalizedModelName(info.name) === normalized) {
+      return info.name;
+    }
+  }
+  return null;
+}
+
+function emptyToolCounts(): ToolCounts {
+  return { edit: 0, exec: 0, search: 0, other: 0 };
+}
+
+function toolKind(toolName: string): keyof ToolCounts {
+  if (['edit', 'write', 'notebook_edit', 'write_plan'].includes(toolName)) {
+    return 'edit';
+  }
+  if (['exec', 'get_output', 'kill_shell'].includes(toolName)) {
+    return 'exec';
+  }
+  if (['read', 'grep', 'find_file_by_name', 'find_code_context', 'web_search', 'webfetch'].includes(toolName)) {
+    return 'search';
+  }
+  return 'other';
+}
+
+function addUsage(target: TokenUsage, usage: TokenUsage): void {
+  target.input += usage.input;
+  target.output += usage.output;
+  target.cacheRead += usage.cacheRead;
+  target.cacheWrite += usage.cacheWrite;
+}
+
+function parseShortstatPart(value: string): { files: number; insertions: number; deletions: number; present: boolean } {
+  const filesMatch = /(\d+)\s+files?\s+changed/.exec(value);
+  const insertionsMatch = /(\d+)\s+insertions?\(\+\)/.exec(value);
+  const deletionsMatch = /(\d+)\s+deletions?\(-\)/.exec(value);
+  const present = Boolean(filesMatch || insertionsMatch || deletionsMatch);
+  return {
+    files: filesMatch?.[1] ? Number.parseInt(filesMatch[1], 10) : 0,
+    insertions: insertionsMatch?.[1] ? Number.parseInt(insertionsMatch[1], 10) : 0,
+    deletions: deletionsMatch?.[1] ? Number.parseInt(deletionsMatch[1], 10) : 0,
+    present,
+  };
+}
+
+export function parseGitShortstat(committed: string, working: string): { filesChanged: number | null; linesAdded: number | null; linesRemoved: number | null } {
+  const committedStats = parseShortstatPart(committed);
+  const workingStats = parseShortstatPart(working);
+  if (!committedStats.present && !workingStats.present) {
+    return { filesChanged: null, linesAdded: null, linesRemoved: null };
+  }
+  return {
+    filesChanged: committedStats.files + workingStats.files,
+    linesAdded: committedStats.insertions + workingStats.insertions,
+    linesRemoved: committedStats.deletions + workingStats.deletions,
+  };
+}
+
+function parseLastCommit(log: string): CommitInfo | null {
+  const firstLine = log.split(/\r?\n/).find((line) => line.trim().length > 0);
+  if (!firstLine) {
+    return null;
+  }
+  const [hash, subject, seconds] = firstLine.split('\x1f');
+  if (!hash || !subject || !seconds) {
+    return null;
+  }
+  const unixSeconds = Number.parseFloat(seconds);
+  return {
+    hash,
+    subject: redact(subject),
+    atMs: Number.isFinite(unixSeconds) ? unixSeconds * 1000 : 0,
+  };
+}
+
+function stripTruncationSuffix(body: string): string {
+  return body.replace(/\s*…\s*\(truncated; --full\)\s*$/u, '').trim();
+}
+
+function firstSentence(text: string): string {
+  const compact = text.replace(/\s+/g, ' ').trim();
+  const match = /^(.+?[.!?])(?:\s|$)/.exec(compact);
+  return match?.[1] ?? compact;
+}
+
+function groupWorkers(workers: OrcaWorker[]): WorkerGroup[] {
+  const groups: WorkerGroup[] = [];
+  for (const worker of workers) {
+    if (worker.terminal) {
+      const existing = groups.find((group) => group.terminal === worker.terminal);
+      if (existing) {
+        existing.workers.push(worker);
+      } else {
+        groups.push({
+          id: `w:${worker.terminal}`,
+          terminal: worker.terminal,
+          workspace: worker.workspace,
+          host: worker.host,
+          workers: [worker],
+        });
+      }
+      continue;
+    }
+
+    const joinable = groups.find((group) => group.workspace && group.workspace === worker.workspace);
+    if (joinable) {
+      joinable.workers.push(worker);
+    } else {
+      groups.push({
+        id: `w:${worker.dispatchId}`,
+        terminal: null,
+        workspace: worker.workspace,
+        host: worker.host,
+        workers: [worker],
+      });
+    }
+  }
+  return groups;
+}
+
+function selectRunId(runs: OrcaRun[], workersForRun: (runId: string) => OrcaWorker[], pinnedRunId: string | null | undefined): string | null {
+  if (pinnedRunId && runs.some((run) => run.id === pinnedRunId)) {
+    return pinnedRunId;
+  }
+  for (const run of runs) {
+    if (workersForRun(run.id).some((worker) => !isSettledEffective(worker.state, null))) {
+      return run.id;
+    }
+  }
+  return runs[0]?.id ?? null;
+}
+
+function sourceStatuses(rawSources: NormalizeOptions['sources'], prev: VizState | null): Record<SourceName, SourceStatus> {
+  const output = {} as Record<SourceName, SourceStatus>;
+  for (const source of SOURCE_NAMES) {
+    const supplied = rawSources?.[source] ?? prev?.sources[source];
+    output[source] = supplied
+      ? {
+          ok: supplied.ok,
+          lastOkMs: supplied.lastOkMs,
+          lastError: supplied.lastError ? redact(supplied.lastError) : null,
+          latencyMs: supplied.latencyMs,
+        }
+      : { ok: true, lastOkMs: null, lastError: null, latencyMs: null };
+  }
+  return output;
+}
+
+function endpointNodeId(rawEndpoint: string, runId: string | null, byTerminal: Map<string, string>, byDispatch: Map<string, string>): string | null {
+  if (rawEndpoint.startsWith('term_')) {
+    return byTerminal.get(rawEndpoint) ?? null;
+  }
+  if (rawEndpoint.startsWith('run:')) {
+    return runId && rawEndpoint === `run:${runId}` ? `run:${runId}` : null;
+  }
+  if (rawEndpoint.startsWith('dispatch:')) {
+    return byDispatch.get(rawEndpoint.slice('dispatch:'.length)) ?? null;
+  }
+  return null;
+}
+
+function mergeUsageByModel(target: Map<string, TokenUsage>, source: Map<string, TokenUsage>): void {
+  for (const [model, usage] of source) {
+    const existing = target.get(model) ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    addUsage(existing, usage);
+    target.set(model, existing);
+  }
+}
+
+function pickRepresentative(group: WorkerGroup, effective: EffectiveWorker[]): EffectiveWorker {
+  return effective.find((item) => !item.settled) ?? effective[0] ?? {
+    worker: group.workers[0] as OrcaWorker,
+    show: null,
+    state: 'unknown',
+    stage: null,
+    liveness: null,
+    terminal: group.terminal,
+    workspace: group.workspace,
+    settled: false,
+    waitingOnHuman: false,
+  };
+}
+
+function relatedAgentForWorktree(agents: OrcaAgent[], worktreeId: string | null): OrcaAgent | null {
+  if (!worktreeId) {
+    return null;
+  }
+  const matches = agents.filter((agent) => agent.worktreeId === worktreeId);
+  return matches.length === 1 ? (matches[0] ?? null) : null;
+}
+
+function buildMemoryLookup(memory: OrcaMemory | null | undefined): {
+  sessionByPane: Map<string, { sessionMemory: number | null; sessionCpu: number | null }>;
+  worktreeByKey: Map<string, { memory: number | null; cpu: number | null; repoName: string | null; worktreeName: string | null }>;
+} {
+  const sessionByPane = new Map<string, { sessionMemory: number | null; sessionCpu: number | null }>();
+  const worktreeByKey = new Map<string, { memory: number | null; cpu: number | null; repoName: string | null; worktreeName: string | null }>();
+  for (const worktree of memory?.worktrees ?? []) {
+    worktreeByKey.set(normalizePathKey(worktree.worktreeId), {
+      memory: worktree.memory,
+      cpu: worktree.cpu,
+      repoName: worktree.repoName,
+      worktreeName: worktree.worktreeName,
+    });
+    for (const session of worktree.sessions) {
+      if (session.paneKey) {
+        sessionByPane.set(session.paneKey, { sessionMemory: session.memory, sessionCpu: session.cpu });
+      }
+    }
+  }
+  return { sessionByPane, worktreeByKey };
+}
+
+function gitForPath(gitStats: NormalizeRaw['gitStats'], path: string | null): GitStatsRaw | null {
+  if (!path || !gitStats) {
+    return null;
+  }
+  if (gitStats instanceof Map) {
+    for (const [key, value] of gitStats) {
+      if (samePath(key, path)) {
+        return value;
+      }
+    }
+    return null;
+  }
+  for (const [key, value] of Object.entries(gitStats)) {
+    if (samePath(key, path)) {
+      return value;
+    }
+  }
+  return null;
+}
+
+export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: number, options: NormalizeOptions = {}): VizState {
+  const mode = options.mode ?? prev?.mode ?? 'live';
+  const agentsInput = raw.agents ?? [];
+  const runsInput = raw.runs ?? [];
+  const firstRunId = runsInput[0]?.id ?? null;
+  const workersForRun = (runId: string): OrcaWorker[] => lookup(raw.workersByRun, runId) ?? (runId === firstRunId ? raw.workers ?? [] : []);
+  const selectedRunId = selectRunId(runsInput, workersForRun, options.pinnedRunId);
+  const selectedRun = runsInput.find((run) => run.id === selectedRunId) ?? null;
+  const workers = selectedRunId ? workersForRun(selectedRunId) : [];
+  const tasksInput = (selectedRunId ? lookup(raw.tasksByRun, selectedRunId) : undefined) ?? raw.tasks ?? [];
+  const inboxInput = (selectedRunId ? lookup(raw.inboxByRun, selectedRunId) : undefined) ?? raw.messages ?? [];
+  const sessions = raw.devinSessions ?? [];
+  const usageRows = raw.devinUsageRows ?? [];
+  const models = raw.devinModels ?? null;
+  const memoryLookup = buildMemoryLookup(raw.memory);
+
+  const groups = groupWorkers(workers);
+  const taskById = new Map(tasksInput.map((task) => [task.id, task]));
+  const nodes: AgentNode[] = [];
+  const workerContexts = new Map<string, { group: WorkerGroup; representative: EffectiveWorker; relatedAgent: OrcaAgent | null }>();
+
+  const usageForSession = (sessionId: string | null, sessionModel: string | null): SessionUsage => {
+    if (!sessionId) {
+      return { tokens: null, tools: null, spendUsd: null, usageByModel: new Map() };
+    }
+    const totals = lookup(raw.devinUsageTotals, sessionId) ?? [];
+    const rows = usageRows.filter((row) => row.sessionId === sessionId);
+    const usageByModel = new Map<string, TokenUsage>();
+
+    for (const total of totals) {
+      const model = total.model ?? sessionModel ?? 'unattributed';
+      const existing = usageByModel.get(model) ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+      addUsage(existing, total);
+      usageByModel.set(model, existing);
+    }
+    const maxTotalRowId = totals.reduce((highest, total) => Math.max(highest, total.maxRowId), 0);
+    const incrementalRows = totals.length > 0 ? rows.filter((row) => row.rowId > maxTotalRowId) : rows;
+    const byModelRows: UsageTotalLike[] = incrementalRows.map((row) => ({ ...row, model: row.model ?? sessionModel }));
+    for (const row of byModelRows) {
+      const model = row.model ?? 'unattributed';
+      const existing = usageByModel.get(model) ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+      addUsage(existing, row);
+      usageByModel.set(model, existing);
+    }
+
+    const tokens = [...usageByModel.values()].reduce<TokenUsage | null>((acc, usage) => {
+      const next = acc ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+      addUsage(next, usage);
+      return next;
+    }, null);
+
+    const tools = rows.length > 0 ? emptyToolCounts() : null;
+    if (tools) {
+      for (const row of rows) {
+        for (const toolName of row.toolNames) {
+          tools[toolKind(toolName)] += 1;
+        }
+      }
+    }
+
+    const spend = estimateSpend(usageByModel, models);
+    return {
+      tokens,
+      tools,
+      spendUsd: spend.includedModels.length > 0 ? spend.usd : null,
+      usageByModel,
+    };
+  };
+
+  const prevNodeById = new Map((prev?.agents ?? []).map((node) => [node.id, node]));
+  if (prev?.coordinator) {
+    prevNodeById.set(prev.coordinator.id, prev.coordinator);
+  }
+
+  for (const group of groups) {
+    const effective = group.workers.map((worker) => {
+      const show = lookup(raw.workerShows, worker.dispatchId) ?? null;
+      const state = show?.state ?? worker.state;
+      const stage = show?.stage ?? null;
+      const waitingOnHuman = (show?.waitingOnHuman ?? '').toLowerCase() === 'yes';
+      return {
+        worker,
+        show,
+        state,
+        stage,
+        liveness: show?.liveness ?? worker.liveness,
+        terminal: show?.terminal ?? worker.terminal,
+        workspace: show?.workspace ?? worker.workspace,
+        settled: isSettledEffective(state, stage),
+        waitingOnHuman,
+      } satisfies EffectiveWorker;
+    });
+    const representative = pickRepresentative(group, effective);
+    const newestWorker = group.workers[0] ?? representative.worker;
+    const split = splitWorktreeId(representative.workspace);
+    const relatedAgent = relatedAgentForWorktree(agentsInput, representative.workspace);
+    const session = sessionForDispatchIds(sessions, group.workers.map((worker) => worker.dispatchId));
+    const task = taskById.get(newestWorker.taskId) ?? null;
+    const currentTaskTitle = task ? redact(task.title) : null;
+    const sessionModel = session ? modelLabel(session.model, models) : null;
+    const model = sessionModel ?? modelFromTitle(relatedAgent?.title ?? null, models);
+    const usage = usageForSession(session?.id ?? null, session?.model ?? null);
+    const git = gitForPath(raw.gitStats, split.path);
+    const prevNode = prevNodeById.get(group.id);
+    const mappedState = representative.waitingOnHuman ? 'waiting' : mapAgentState(representative.state);
+    const memoryWorktree = representative.workspace ? memoryLookup.worktreeByKey.get(normalizePathKey(representative.workspace)) : undefined;
+
+    nodes.push({
+      id: group.id,
+      role: 'worker',
+      agent: session ? 'devin' : relatedAgent?.agent ?? 'unknown',
+      model,
+      title: currentTaskTitle ?? (relatedAgent?.title ? redact(relatedAgent.title) : null),
+      state: mappedState,
+      rawState: representative.state,
+      liveness: representative.liveness,
+      host: representative.worker.host,
+      repo: relatedAgent?.repo ?? memoryWorktree?.repoName ?? null,
+      workspace: relatedAgent?.workspace ?? memoryWorktree?.worktreeName ?? null,
+      worktreeId: representative.workspace,
+      worktreePath: split.path,
+      branch: git?.branch || null,
+      terminal: representative.terminal ?? group.terminal,
+      paneKey: relatedAgent?.paneKey ?? null,
+      devinSessionId: session?.id ?? null,
+      dispatchIds: group.workers.map((worker) => worker.dispatchId),
+      taskIds: group.workers.map((worker) => worker.taskId),
+      currentTaskTitle,
+      lastMessage: relatedAgent?.lastAssistantMessage ? redact(relatedAgent.lastAssistantMessage) : null,
+      updatedAtMs: relatedAgent?.updatedAt ?? null,
+      startedAtMs: prevNode?.startedAtMs ?? nowMs,
+      memoryBytes: null,
+      cpuPercent: null,
+      tools: usage.tools,
+      tokens: usage.tokens,
+      spendUsd: usage.spendUsd,
+      unhandledMail: 0,
+      stall: null,
+    });
+    workerContexts.set(group.id, { group, representative, relatedAgent });
+  }
+
+  const workerNodes = nodes.filter((node) => node.role === 'worker');
+  const nonSettledWorkerExists = workerContexts.size > 0 && [...workerContexts.values()].some(({ representative }) => !representative.settled);
+  const workerPaths = [...workerContexts.values()]
+    .map(({ representative }) => splitWorktreeId(representative.workspace).path)
+    .filter((path): path is string => Boolean(path));
+  const coordinatorCandidates = newestSessions(sessions.filter((session) => {
+    if (session.firstUserDispatchIds.length > 0) {
+      return false;
+    }
+    return workerPaths.some((path) => samePath(session.workingDirectory, path));
+  }));
+  const coordinatorSession = coordinatorCandidates[0] ?? null;
+  const coordinatorUsage = usageForSession(coordinatorSession?.id ?? null, coordinatorSession?.model ?? null);
+  const coordinatorPrev = prev?.coordinator ?? null;
+  const coordinator: AgentNode | null = selectedRun
+    ? {
+        id: `run:${selectedRun.id}`,
+        role: 'coordinator',
+        agent: coordinatorSession ? 'devin' : 'unknown',
+        model: coordinatorSession ? modelLabel(coordinatorSession.model, models) : null,
+        title: redact(selectedRun.objective),
+        state: nonSettledWorkerExists ? 'working' : 'done',
+        rawState: null,
+        liveness: null,
+        host: 'local',
+        repo: null,
+        workspace: null,
+        worktreeId: null,
+        worktreePath: coordinatorSession?.workingDirectory ?? null,
+        branch: null,
+        terminal: null,
+        paneKey: null,
+        devinSessionId: coordinatorSession?.id ?? null,
+        dispatchIds: [],
+        taskIds: [],
+        currentTaskTitle: null,
+        lastMessage: null,
+        updatedAtMs: coordinatorSession ? coordinatorSession.lastActivityAtSec * 1000 : null,
+        startedAtMs: coordinatorPrev?.startedAtMs ?? nowMs,
+        memoryBytes: null,
+        cpuPercent: null,
+        tools: coordinatorUsage.tools,
+        tokens: coordinatorUsage.tokens,
+        spendUsd: coordinatorUsage.spendUsd,
+        unhandledMail: 0,
+        stall: null,
+      }
+    : null;
+
+  const liveAgentCutoff = nowMs - 15 * 60_000;
+  for (const agent of agentsInput) {
+    const agentState = (agent.state ?? '').toLowerCase();
+    if (!['working', 'blocked', 'waiting'].includes(agentState)) {
+      continue;
+    }
+    if (agent.updatedAt === null || agent.updatedAt < liveAgentCutoff) {
+      continue;
+    }
+    const split = splitWorktreeId(agent.worktreeId);
+    const overlapsActiveWorker = workerNodes.some((node) => {
+      const context = workerContexts.get(node.id);
+      return !context?.representative.settled && node.worktreeId === agent.worktreeId;
+    });
+    if (overlapsActiveWorker || (coordinatorSession && agent.orcaSessionId === coordinatorSession.id)) {
+      continue;
+    }
+    const directSession = agent.orcaSessionId ? sessions.find((session) => session.id === agent.orcaSessionId) ?? null : null;
+    const usage = usageForSession(directSession?.id ?? null, directSession?.model ?? null);
+    const nodeId = `a:${agent.orcaSessionId ?? agent.paneKey ?? agent.worktreeId ?? agent.workspace ?? 'unknown'}`;
+    const prevNode = prevNodeById.get(nodeId);
+    const git = gitForPath(raw.gitStats, split.path);
+    nodes.push({
+      id: nodeId,
+      role: 'agent',
+      agent: agent.agent || 'unknown',
+      model: (directSession ? modelLabel(directSession.model, models) : null) ?? modelFromTitle(agent.title, models),
+      title: agent.title ? redact(agent.title) : null,
+      state: mapAgentState(agent.state),
+      rawState: agent.state,
+      liveness: null,
+      host: agent.hostId,
+      repo: agent.repo,
+      workspace: agent.workspace,
+      worktreeId: agent.worktreeId,
+      worktreePath: split.path,
+      branch: git?.branch || null,
+      terminal: null,
+      paneKey: agent.paneKey,
+      devinSessionId: directSession?.id ?? null,
+      dispatchIds: [],
+      taskIds: [],
+      currentTaskTitle: null,
+      lastMessage: agent.lastAssistantMessage ? redact(agent.lastAssistantMessage) : null,
+      updatedAtMs: agent.updatedAt,
+      startedAtMs: prevNode?.startedAtMs ?? nowMs,
+      memoryBytes: null,
+      cpuPercent: null,
+      tools: usage.tools,
+      tokens: usage.tokens,
+      spendUsd: usage.spendUsd,
+      unhandledMail: 0,
+      stall: null,
+    });
+  }
+
+  const nodesByWorktree = new Map<string, AgentNode[]>();
+  for (const node of nodes) {
+    if (!node.worktreePath) {
+      continue;
+    }
+    const key = normalizePathKey(node.worktreePath);
+    nodesByWorktree.set(key, [...(nodesByWorktree.get(key) ?? []), node]);
+  }
+
+  for (const node of nodes) {
+    const sessionMemory = node.paneKey ? memoryLookup.sessionByPane.get(node.paneKey) : undefined;
+    if (sessionMemory) {
+      node.memoryBytes = sessionMemory.sessionMemory;
+      node.cpuPercent = sessionMemory.sessionCpu;
+      continue;
+    }
+    if (!node.worktreePath) {
+      continue;
+    }
+    const key = normalizePathKey(node.worktreePath);
+    const hosted = nodesByWorktree.get(key) ?? [];
+    if (hosted.length === 1 && node.worktreeId) {
+      const worktreeMemory = memoryLookup.worktreeByKey.get(normalizePathKey(node.worktreeId));
+      if (worktreeMemory) {
+        node.memoryBytes = worktreeMemory.memory;
+        node.cpuPercent = worktreeMemory.cpu;
+      }
+    }
+  }
+
+  const byTerminal = new Map<string, string>();
+  const byDispatch = new Map<string, string>();
+  for (const node of workerNodes) {
+    if (node.terminal) {
+      byTerminal.set(node.terminal, node.id);
+    }
+    for (const dispatchId of node.dispatchIds) {
+      byDispatch.set(dispatchId, node.id);
+    }
+  }
+
+  const prevMessages = new Map((prev?.messages ?? []).map((message) => [message.id, message]));
+  const messages: MessageEdge[] = inboxInput.map((message) => {
+    const prior = prevMessages.get(message.id);
+    return {
+      id: message.id,
+      type: message.type,
+      fromId: endpointNodeId(message.from, selectedRunId, byTerminal, byDispatch),
+      toId: endpointNodeId(message.to, selectedRunId, byTerminal, byDispatch),
+      fromRaw: message.from,
+      toRaw: message.to,
+      subject: redact(message.subject),
+      preview: redact(stripTruncationSuffix(message.body)),
+      handled: message.handled,
+      priority: message.priority,
+      atMs: prior ? prior.atMs : prev ? nowMs : null,
+    };
+  });
+
+  const tracker = options.stallTracker ?? (prev ? trackerByState.get(prev) : undefined) ?? new StallTracker();
+  const activeWorkerKeys: string[] = [];
+  for (const node of workerNodes) {
+    const context = workerContexts.get(node.id);
+    if (!context) {
+      continue;
+    }
+    const unhandled = messages.filter((message) => {
+      if (message.handled) {
+        return false;
+      }
+      return Boolean(
+        (node.terminal && message.toRaw === node.terminal) ||
+        node.dispatchIds.some((dispatchId) => message.toRaw === `dispatch:${dispatchId}`),
+      );
+    }).length;
+    node.unhandledMail = unhandled;
+    activeWorkerKeys.push(node.id);
+    node.stall = tracker.evaluate({
+      key: node.id,
+      state: context.representative.state,
+      stage: context.representative.stage,
+      liveness: context.representative.liveness,
+      settled: context.representative.settled,
+      agentState: context.relatedAgent?.state ?? null,
+      hasUnhandledMail: unhandled > 0,
+      nowMs,
+    });
+  }
+  tracker.forgetMissing(activeWorkerKeys);
+
+  const tasks: TaskInfo[] = tasksInput.map((task) => {
+    const owner = workerNodes.find((node) => node.taskIds.includes(task.id));
+    const dispatchId = owner ? owner.dispatchIds[owner.taskIds.indexOf(task.id)] ?? null : null;
+    return {
+      id: task.id,
+      title: redact(task.title),
+      status: task.status,
+      dispatchId,
+      agentId: owner?.id ?? null,
+    };
+  });
+
+  const workerDone = messages.find((message) => message.type === 'worker_done') ?? null;
+  let latestReport: Report | null = null;
+  if (workerDone) {
+    const rawMessage = inboxInput.find((message) => message.id === workerDone.id);
+    const reportTask = rawMessage?.payload?.taskId ? taskById.get(rawMessage.payload.taskId) : undefined;
+    const rejected = workerDone.subject.toLowerCase().startsWith('rejected worker_done');
+    latestReport = {
+      messageId: workerDone.id,
+      agentId: workerDone.fromId,
+      outcome: rejected ? 'rejected' : reportTask && isCompletedStatus(reportTask.status) ? 'succeeded' : reportTask && isFailedStatus(reportTask.status) ? 'failed' : 'unknown',
+      subject: workerDone.subject,
+      summary: firstSentence(workerDone.preview),
+      atMs: workerDone.atMs,
+    };
+  }
+
+  const branchPaths = new Map<string, string>();
+  for (const node of nodes) {
+    if (node.worktreePath) {
+      branchPaths.set(normalizePathKey(node.worktreePath), node.worktreePath);
+    }
+  }
+  const branches: BranchNode[] = [...branchPaths.entries()].map(([key, path]) => {
+    const git = gitForPath(raw.gitStats, path);
+    const stats = git ? parseGitShortstat(git.shortstatCommitted, git.shortstatWorking) : { filesChanged: null, linesAdded: null, linesRemoved: null };
+    const hosted = nodesByWorktree.get(key) ?? [];
+    const memoryWorktree = hosted[0]?.worktreeId ? memoryLookup.worktreeByKey.get(normalizePathKey(hosted[0].worktreeId)) : undefined;
+    return {
+      id: `b:${key}`,
+      name: git?.branch || pathBasename(path),
+      repo: hosted.find((node) => node.repo)?.repo ?? memoryWorktree?.repoName ?? null,
+      worktreePath: path,
+      agentIds: hosted.map((node) => node.id),
+      linesAdded: stats.linesAdded,
+      linesRemoved: stats.linesRemoved,
+      filesChanged: stats.filesChanged,
+      commits: git?.commitCount ?? null,
+      lastCommit: git ? parseLastCommit(git.log) : null,
+    };
+  });
+
+  const combinedUsage = new Map<string, TokenUsage>();
+  for (const node of nodes) {
+    const sessionId = node.devinSessionId;
+    if (!sessionId) {
+      continue;
+    }
+    const session = sessions.find((item) => item.id === sessionId) ?? null;
+    mergeUsageByModel(combinedUsage, usageForSession(sessionId, session?.model ?? null).usageByModel);
+  }
+  if (coordinator?.devinSessionId) {
+    mergeUsageByModel(combinedUsage, coordinatorUsage.usageByModel);
+  }
+  const spendCalculation = estimateSpend(combinedUsage, models);
+  const nodeSpendTotal = [...nodes, ...(coordinator ? [coordinator] : [])].reduce<number | null>((acc, node) => {
+    if (node.spendUsd === null) {
+      return acc;
+    }
+    return (acc ?? 0) + node.spendUsd;
+  }, null);
+  const spend: SpendEstimate | null = nodeSpendTotal === null || spendCalculation.includedModels.length === 0
+    ? null
+    : { usd: nodeSpendTotal, estimated: true, basis: spendCalculation.basis };
+
+  let ramSeries: RamPoint[] = prev ? [...prev.ramSeries] : [];
+  const host = raw.memory?.host;
+  const totalBytes = host?.totalMemory ?? null;
+  const freeBytes = host?.freeMemory ?? host?.availableMemory ?? null;
+  const usedBytes = host?.usedMemory ?? (totalBytes !== null && freeBytes !== null ? totalBytes - freeBytes : null);
+  if (raw.memory && totalBytes !== null && usedBytes !== null) {
+    const atMs = raw.memoryObservedAtMs ?? raw.memory.collectedAt ?? nowMs;
+    const last = ramSeries[ramSeries.length - 1];
+    if (!last || last.atMs !== atMs || last.usedBytes !== usedBytes) {
+      ramSeries.push({ atMs, usedBytes, totalBytes, orcaBytes: raw.memory.app?.memory ?? null });
+    }
+  }
+  ramSeries = ramSeries.slice(-360);
+
+  const observationStartedAtMs = options.observationStartedAtMs ?? null;
+  const messagesPerMinute = observationStartedAtMs !== null && nowMs - observationStartedAtMs >= 60_000
+    ? messages.filter((message) => message.atMs !== null && message.atMs >= observationStartedAtMs).length / ((nowMs - observationStartedAtMs) / 60_000)
+    : null;
+
+  const openTasks = tasks.filter((task) => !isCompletedStatus(task.status) && !isFailedStatus(task.status)).length;
+  const completedTasks = tasks.filter((task) => isCompletedStatus(task.status)).length;
+  const failedTasks = tasks.filter((task) => isFailedStatus(task.status)).length;
+  const stats: Stats = {
+    agentsRunning: nodes.filter((node) => (node.role === 'worker' || node.role === 'agent') && ['working', 'waiting', 'idle'].includes(node.state)).length,
+    agentsTotal: nodes.filter((node) => node.role === 'worker' || node.role === 'agent').length,
+    openTasks,
+    completedTasks,
+    failedTasks,
+    messagesPerMinute,
+    ram: totalBytes !== null && freeBytes !== null && usedBytes !== null
+      ? {
+          totalBytes,
+          freeBytes,
+          usedPercent: host?.memoryUsagePercent ?? (totalBytes > 0 ? (usedBytes / totalBytes) * 100 : 0),
+          orcaBytes: raw.memory?.app?.memory ?? null,
+        }
+      : null,
+    spend,
+  };
+
+  const markers = prev ? [...prev.markers] : [];
+  if (prev) {
+    const previousById = new Map(prev.agents.map((node) => [node.id, node]));
+    for (const node of nodes) {
+      const prior = previousById.get(node.id);
+      const label = node.currentTaskTitle ?? node.title ?? node.id;
+      if (!prior) {
+        markers.push({ atMs: nowMs, kind: 'start', agentId: node.id, label });
+      } else if (prior.state !== node.state && node.state === 'done') {
+        markers.push({ atMs: nowMs, kind: 'done', agentId: node.id, label });
+      } else if (prior.state !== node.state && node.state === 'failed') {
+        markers.push({ atMs: nowMs, kind: 'fail', agentId: node.id, label });
+      }
+      if (!prior?.stall && node.stall) {
+        markers.push({ atMs: nowMs, kind: 'stall', agentId: node.id, label: node.stall.detail });
+      }
+    }
+  }
+
+  const state: VizState = {
+    version: CONTRACT_VERSION,
+    mode,
+    generatedAtMs: nowMs,
+    run: selectedRun ? { id: selectedRun.id, objective: redact(selectedRun.objective) } : null,
+    runs: runsInput.slice(0, 20).map((run) => ({ id: run.id, objective: redact(run.objective) })),
+    coordinator,
+    agents: nodes,
+    branches,
+    tasks,
+    messages,
+    latestReport,
+    stats,
+    ramSeries,
+    markers: markers.slice(-200),
+    sources: sourceStatuses(options.sources, prev),
+  };
+  trackerByState.set(state, tracker);
+  return state;
+}
