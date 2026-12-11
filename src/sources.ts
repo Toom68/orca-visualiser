@@ -1,4 +1,4 @@
-import type { CollectorCapabilities, DataMode, SourceName, VizSource } from './shared/contract';
+import type { CollectorCapabilities, DataMode, MachineStatus, SourceName, VizSource } from './shared/contract';
 import { createCollector } from './collector/collector';
 import { createTauriBridge } from './collector/bridge-tauri';
 import { createDemoSource } from './demo/demo-source';
@@ -32,12 +32,12 @@ function inTauri(): boolean {
  * - stress: synthetic in-page source, labelled STRESS.
  * Outside Tauri there is no live bridge, so `live` honestly degrades to demo.
  */
-export function createSource(mode: DataMode, capabilities?: CollectorCapabilities): VizSource {
+export function createSource(mode: DataMode, capabilities?: CollectorCapabilities, machineStatusProvider?: () => MachineStatus | null): VizSource {
   if (mode === 'stress') {
     return createStressSource(stressOptions());
   }
   if (mode === 'live' && inTauri()) {
-    return createCollector({ bridge: createTauriBridge(), mode: 'live', capabilities });
+    return createCollector({ bridge: createTauriBridge(), mode: 'live', capabilities, machineStatusProvider });
   }
   return createDemoSource();
 }

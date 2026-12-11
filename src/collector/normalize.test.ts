@@ -6,6 +6,7 @@ import memoryFixture from '../../fixtures/orca-diagnostics-memory.json';
 import runsFixture from '../../fixtures/orca-run-list.json';
 import tasksFixture from '../../fixtures/orca-task-list.json';
 import workersFixture from '../../fixtures/orca-worker-list.json';
+import { machineStatusExample } from '../onboarding/machine-examples';
 import { parseModelsList } from './models';
 import { buildState, parseGitShortstat } from './normalize';
 import {
@@ -98,6 +99,12 @@ describe('normalize on fixtures', () => {
 });
 
 describe('normalize details', () => {
+  it('carries machine provisioning into the fused state when supplied', () => {
+    const machine = machineStatusExample('partial');
+    const state = buildState({ machineStatus: machine }, null, 1_000, { mode: 'live' });
+    expect(state.machine).toEqual(machine);
+  });
+
   it('parses partial shortstats and sums committed plus working output', () => {
     expect(parseGitShortstat('2 files changed, 10 insertions(+), 3 deletions(-)', '1 file changed, 4 insertions(+)')).toEqual({
       filesChanged: 3,

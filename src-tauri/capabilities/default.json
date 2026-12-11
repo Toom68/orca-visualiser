@@ -16,6 +16,7 @@
     "allow-devin-default-model",
     "allow-machine-status",
     "allow-machine-settings",
-    "allow-save-machine-settings"
+    "allow-save-machine-settings",
+    "allow-write-vizstate-snapshot"
   ]
 }

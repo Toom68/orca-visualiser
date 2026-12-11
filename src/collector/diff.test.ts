@@ -111,6 +111,7 @@ function state(overrides: Partial<VizState> = {}): VizState {
     },
     ramSeries: [],
     markers: [],
+    machine: null,
     sources: sources(),
     ...overrides,
   };

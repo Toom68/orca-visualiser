@@ -8,6 +8,7 @@ import {
   type DevinUsageRow,
   type DevinUsageTotal,
   type GitStatsRaw,
+  type MachineStatus,
   type SourceName,
   type SourceStatus,
   type StreamMessage,
@@ -17,6 +18,7 @@ import {
 } from '../shared/contract';
 import { diffStates } from './diff';
 import { parseModelsList, type ModelCatalog } from './models';
+import { createVizStateSnapshotter } from './vizstate-snapshot';
 import { buildState, type NormalizeRaw } from './normalize';
 import {
   ParseError,
@@ -55,6 +57,8 @@ export interface CreateCollectorOptions {
   pinnedRunId?: string | null;
   random?: () => number;
   capabilities?: CollectorCapabilities;
+  machineStatus?: MachineStatus | null;
+  machineStatusProvider?: () => MachineStatus | null;
 }
 
 interface Poller {
@@ -154,6 +158,23 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
   if (!capabilities.devin) {
     statuses.devin = { ok: true, lastOkMs: null, lastError: 'n/a: Devin database unavailable', latencyMs: null };
   }
+
+  let snapshotWriteErrorLoggedAtMs: number | null = null;
+  const writeVizStateSnapshot = bridge.writeVizStateSnapshot?.bind(bridge);
+  const vizStateSnapshotter = writeVizStateSnapshot
+    ? createVizStateSnapshotter({
+        write: writeVizStateSnapshot,
+        clock,
+        timers,
+        onError(error) {
+          const now = clock.now();
+          if (snapshotWriteErrorLoggedAtMs === null || now - snapshotWriteErrorLoggedAtMs >= 60_000) {
+            snapshotWriteErrorLoggedAtMs = now;
+            console.debug('vizstate snapshot write failed', error);
+          }
+        },
+      })
+    : null;
 
   const agentsData: { value: OrcaAgent[] } = { value: [] };
   const runsData: { value: OrcaRun[] } = { value: [] };
@@ -452,6 +473,7 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
       devinDialogueRows: [...devinDialogueRowsById.values()].sort((left, right) => left.rowId - right.rowId),
       devinModels,
       devinDefaultModel,
+      machineStatus: options.machineStatusProvider ? options.machineStatusProvider() : options.machineStatus ?? null,
     };
   }
 
@@ -473,6 +495,7 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
     lastSnapshotAtMs = clock.now();
     pendingSnapshot = null;
     onMessage({ kind: 'snapshot', state: snapshot });
+    vizStateSnapshotter?.submit(snapshot);
   }
 
   function scheduleSnapshot(snapshot: VizState): void {
@@ -667,6 +690,7 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
       timersInFlight.clear();
       snapshotTimer = null;
       pendingSnapshot = null;
+      vizStateSnapshotter?.stop();
     },
     setPinnedRun(runId: string | null): void {
       pinnedRunId = runId;

@@ -615,6 +615,7 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
       },
       ramSeries: ramSeries.slice(-1200),
       markers: [...markers],
+      machine: null,
       sources: sourcesStatus(now),
     };
   };

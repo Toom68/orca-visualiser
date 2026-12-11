@@ -1,6 +1,15 @@
+import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 
-import type { Bridge, DevinDialogueRow, DevinSessionRow, DevinUsageRow, DevinUsageTotal, MachineSettings, MachineStatus, SourceRequest, SourceResult } from '../shared/contract';
+import type { Bridge, DevinDialogueRow, DevinSessionRow, DevinUsageRow, DevinUsageTotal, MachineSettings, MachineStatus, SourceRequest, SourceResult, VizState } from '../shared/contract';
+import { createVizStateSnapshotMeta } from './vizstate-snapshot';
+
+let cachedAppVersion: Promise<string> | null = null;
+
+function appVersion(): Promise<string> {
+  cachedAppVersion ??= getVersion().catch(() => 'unknown');
+  return cachedAppVersion;
+}
 
 export function createTauriBridge(): Bridge {
   return {
@@ -33,6 +42,12 @@ export function createTauriBridge(): Bridge {
     },
     saveMachineSettings(settings: MachineSettings): Promise<MachineStatus> {
       return invoke<MachineStatus>('save_machine_settings', { settings });
+    },
+    async writeVizStateSnapshot(state: VizState): Promise<void> {
+      await invoke<void>('write_vizstate_snapshot', {
+        stateJson: JSON.stringify(state),
+        meta: createVizStateSnapshotMeta(state, await appVersion()),
+      });
     },
   };
 }

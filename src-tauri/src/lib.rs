@@ -1,4 +1,5 @@
 mod bridge;
+mod vizstate;
 
 use bridge::{
     configure_settings_path, current_machine_settings as bridge_current_machine_settings,
@@ -9,6 +10,7 @@ use bridge::{
     validate_machine_settings_input, DevinDialogueRow, DevinSessionRow, DevinUsageRow, DevinUsageTotal,
     MachineSettings, MachineStatus, SourceRequest, SourceResult,
 };
+use vizstate::{write_vizstate_snapshot_sync, VizStateSnapshotMeta};
 
 #[tauri::command]
 async fn read_source(req: SourceRequest) -> SourceResult {
@@ -89,6 +91,16 @@ async fn save_machine_settings(settings: MachineSettings) -> Result<MachineStatu
     .map_err(|error| format!("save machine settings task failed: {error}"))?
 }
 
+#[tauri::command]
+async fn write_vizstate_snapshot(
+    state_json: String,
+    meta: VizStateSnapshotMeta,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || write_vizstate_snapshot_sync(state_json, meta))
+        .await
+        .map_err(|error| format!("vizstate snapshot task failed: {error}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -111,6 +123,7 @@ pub fn run() {
             machine_status,
             machine_settings,
             save_machine_settings,
+            write_vizstate_snapshot,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Orca Visualiser");

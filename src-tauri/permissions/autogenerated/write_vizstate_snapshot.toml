@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-write-vizstate-snapshot"
+description = "Enables the write_vizstate_snapshot command without any pre-configured scope."
+commands.allow = ["write_vizstate_snapshot"]
+
+[[permission]]
+identifier = "deny-write-vizstate-snapshot"
+description = "Denies the write_vizstate_snapshot command without any pre-configured scope."
+commands.deny = ["write_vizstate_snapshot"]
