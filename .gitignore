@@ -1,0 +1,12 @@
+node_modules/
+dist/
+src-tauri/target/
+
+# Environment and secrets
+.env*
+*.key
+*.key.pub
+
+# OS and tooling
+.DS_Store
+coverage/

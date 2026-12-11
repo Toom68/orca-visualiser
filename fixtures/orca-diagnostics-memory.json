@@ -1,0 +1,77 @@
+{
+  "id": "6fcbc6a8-2226-457d-bb2b-e0bb63d085ca",
+  "ok": true,
+  "result": {
+    "app": {
+      "main": {
+        "cpu": 1.5991055388094495,
+        "memory": 465235968,
+        "privateMemory": 464031744
+      },
+      "renderer": {
+        "cpu": 0.9911815772807121,
+        "memory": 271380480,
+        "privateMemory": 184553472
+      },
+      "other": {
+        "cpu": 0.7459437625893345,
+        "memory": 650698752,
+        "privateMemory": 498245632
+      },
+      "cpu": 3.336230878679496,
+      "memory": 1387315200,
+      "privateMemory": 1146830848,
+      "history": [
+        1308749824,
+        1310633984,
+        1387315200
+      ]
+    },
+    "worktrees": [
+      {
+        "worktreeId": "7955e474-050c-4862-a22c-5f46dd4e425b::C:/Users/tomy/orca/workspaces/project-portfolio/anchovy",
+        "worktreeName": "Polish github profile",
+        "repoId": "7955e474-050c-4862-a22c-5f46dd4e425b",
+        "repoName": "project-portfolio",
+        "cpu": 0,
+        "memory": 1871101952,
+        "sessions": [
+          {
+            "sessionId": "7955e474-050c-4862-a22c-5f46dd4e425b::C:/Users/tomy/orca/workspaces/project-portfolio/anchovy@@07897a0d",
+            "paneKey": "b9c68f65-f398-4800-9019-7351e7a518b6:7ef46ac1-4f88-4198-b1bb-f941d047a438",
+            "pid": 25776,
+            "cpu": 0,
+            "memory": 1871101952,
+            "privateMemory": 2003742720
+          }
+        ],
+        "privateMemory": 2003742720,
+        "history": [
+          1948930048,
+          1952784384,
+          1871101952
+        ]
+      }
+    ],
+    "unattributedTerminalCount": 0,
+    "host": {
+      "totalMemory": 17077026816,
+      "freeMemory": 5212323840,
+      "availableMemory": 5212323840,
+      "availableMemorySource": "free-memory",
+      "usedMemory": 11864702976,
+      "memoryUsagePercent": 69.47756833691676,
+      "cpuCoreCount": 12,
+      "loadAverage1m": 0
+    },
+    "processMemoryMetric": "working-set",
+    "processCommitMetric": "private-bytes",
+    "totalPrivateMemory": 3150573568,
+    "totalCpu": 3.336230878679496,
+    "totalMemory": 3258417152,
+    "collectedAt": 1796952718898
+  },
+  "_meta": {
+    "runtimeId": "bf27d503-dfaf-4604-b890-3a2b3bf7f20e"
+  }
+}

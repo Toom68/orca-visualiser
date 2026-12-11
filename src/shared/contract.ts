@@ -1,0 +1,310 @@
+export const CONTRACT_VERSION = 1 as const;
+
+export type DataMode = 'live' | 'demo' | 'stress';
+
+export type AgentKind = 'devin' | 'claude' | 'codex' | (string & {});
+
+export type AgentState = 'working' | 'idle' | 'waiting' | 'done' | 'failed' | 'unknown';
+
+export type NodeRole = 'coordinator' | 'worker' | 'agent';
+
+export type StallKind = 'stuck_starting' | 'unverifiable_with_mail' | 'mail_undelivered';
+
+export interface Stall {
+  kind: StallKind;
+  sinceMs: number;
+  detail: string;
+}
+
+export interface ToolCounts {
+  edit: number;
+  exec: number;
+  search: number;
+  other: number;
+}
+
+export interface TokenUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+export interface AgentNode {
+  id: string;
+  role: NodeRole;
+  agent: AgentKind;
+  model: string | null;
+  title: string | null;
+  state: AgentState;
+  rawState: string | null;
+  liveness: string | null;
+  host: string;
+  repo: string | null;
+  workspace: string | null;
+  worktreeId: string | null;
+  worktreePath: string | null;
+  branch: string | null;
+  terminal: string | null;
+  paneKey: string | null;
+  devinSessionId: string | null;
+  dispatchIds: string[];
+  taskIds: string[];
+  currentTaskTitle: string | null;
+  lastMessage: string | null;
+  updatedAtMs: number | null;
+  startedAtMs: number | null;
+  memoryBytes: number | null;
+  cpuPercent: number | null;
+  tools: ToolCounts | null;
+  tokens: TokenUsage | null;
+  spendUsd: number | null;
+  unhandledMail: number;
+  stall: Stall | null;
+}
+
+export interface CommitInfo {
+  hash: string;
+  subject: string;
+  atMs: number;
+}
+
+export interface BranchNode {
+  id: string;
+  name: string;
+  repo: string | null;
+  worktreePath: string | null;
+  agentIds: string[];
+  linesAdded: number | null;
+  linesRemoved: number | null;
+  filesChanged: number | null;
+  commits: number | null;
+  lastCommit: CommitInfo | null;
+}
+
+export type MessageType =
+  | 'worker_done'
+  | 'question'
+  | 'reply'
+  | 'handoff'
+  | 'status'
+  | 'escalation'
+  | 'brief'
+  | (string & {});
+
+export interface MessageEdge {
+  id: string;
+  type: MessageType;
+  fromId: string | null;
+  toId: string | null;
+  fromRaw: string;
+  toRaw: string;
+  subject: string;
+  preview: string;
+  handled: boolean;
+  priority: string | null;
+  atMs: number | null;
+}
+
+export interface TaskInfo {
+  id: string;
+  title: string;
+  status: string;
+  dispatchId: string | null;
+  agentId: string | null;
+}
+
+export type ReportOutcome = 'succeeded' | 'failed' | 'rejected' | 'unknown';
+
+export interface Report {
+  messageId: string;
+  agentId: string | null;
+  outcome: ReportOutcome;
+  subject: string;
+  summary: string;
+  atMs: number | null;
+}
+
+export interface RamStats {
+  totalBytes: number;
+  freeBytes: number;
+  usedPercent: number;
+  orcaBytes: number | null;
+}
+
+export interface SpendEstimate {
+  usd: number;
+  estimated: true;
+  basis: string;
+}
+
+export interface Stats {
+  agentsRunning: number;
+  agentsTotal: number;
+  openTasks: number;
+  completedTasks: number;
+  failedTasks: number;
+  messagesPerMinute: number | null;
+  ram: RamStats | null;
+  spend: SpendEstimate | null;
+}
+
+export interface RamPoint {
+  atMs: number;
+  usedBytes: number;
+  totalBytes: number;
+  orcaBytes: number | null;
+}
+
+export type MarkerKind = 'start' | 'done' | 'fail' | 'stall';
+
+export interface Marker {
+  atMs: number;
+  kind: MarkerKind;
+  agentId: string | null;
+  label: string;
+}
+
+export type SourceName = 'agents' | 'runs' | 'workers' | 'tasks' | 'inbox' | 'memory' | 'git' | 'devin';
+
+export interface SourceStatus {
+  ok: boolean;
+  lastOkMs: number | null;
+  lastError: string | null;
+  latencyMs: number | null;
+}
+
+export interface RunInfo {
+  id: string;
+  objective: string;
+}
+
+export interface VizState {
+  version: typeof CONTRACT_VERSION;
+  mode: DataMode;
+  generatedAtMs: number;
+  run: RunInfo | null;
+  coordinator: AgentNode | null;
+  agents: AgentNode[];
+  branches: BranchNode[];
+  tasks: TaskInfo[];
+  messages: MessageEdge[];
+  latestReport: Report | null;
+  stats: Stats;
+  ramSeries: RamPoint[];
+  markers: Marker[];
+  sources: Record<SourceName, SourceStatus>;
+}
+
+export type EventType =
+  | 'agent_started'
+  | 'agent_stopped'
+  | 'state_changed'
+  | 'task_started'
+  | 'task_done'
+  | 'task_failed'
+  | 'message_sent'
+  | 'report'
+  | 'stall_detected'
+  | 'stall_cleared'
+  | 'commit'
+  | 'tool_call';
+
+export type FeedTag = 'START' | 'SEND' | 'ASK' | 'REPLY' | 'DONE' | 'FAIL' | 'STALL' | 'COMMIT' | 'STATE' | 'TOOL';
+
+export interface VizEvent {
+  id: string;
+  seq: number;
+  atMs: number;
+  type: EventType;
+  tag: FeedTag;
+  agentId: string | null;
+  targetId: string | null;
+  text: string;
+  messageId?: string;
+  taskId?: string;
+  branchId?: string;
+  toolKind?: keyof ToolCounts;
+}
+
+export type StreamMessage =
+  | { kind: 'hello'; version: typeof CONTRACT_VERSION; mode: DataMode; atMs: number }
+  | { kind: 'snapshot'; state: VizState }
+  | { kind: 'events'; events: VizEvent[] };
+
+export interface VizSource {
+  readonly mode: DataMode;
+  start(onMessage: (msg: StreamMessage) => void): void;
+  stop(): void;
+}
+
+export type SourceRequest =
+  | { source: 'agents' }
+  | { source: 'runs' }
+  | { source: 'workers'; runId: string }
+  | { source: 'tasks'; runId: string }
+  | { source: 'inbox'; runId: string; limit: number }
+  | { source: 'workerShow'; dispatchId: string }
+  | { source: 'memory' }
+  | { source: 'devinModels' }
+  | { source: 'gitStats'; worktreePath: string };
+
+export interface SourceResult {
+  ok: boolean;
+  stdout: string;
+  error: string | null;
+  exitCode: number | null;
+  latencyMs: number;
+  atMs: number;
+}
+
+export interface GitStatsRaw {
+  branch: string;
+  mergeBase: string | null;
+  shortstatCommitted: string;
+  shortstatWorking: string;
+  commitCount: number | null;
+  log: string;
+}
+
+export interface DevinSessionRow {
+  id: string;
+  workingDirectory: string;
+  model: string;
+  title: string | null;
+  createdAtSec: number;
+  lastActivityAtSec: number;
+  firstUserDispatchIds: string[];
+}
+
+export interface DevinUsageTotal {
+  sessionId: string;
+  model: string | null;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  messages: number;
+  maxRowId: number;
+}
+
+export interface DevinUsageRow {
+  rowId: number;
+  sessionId: string;
+  createdAtSec: number;
+  model: string | null;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  toolNames: string[];
+}
+
+export interface Bridge {
+  readSource(req: SourceRequest): Promise<SourceResult>;
+  devinMaxRowId(): Promise<number>;
+  devinSessions(sinceSec: number): Promise<DevinSessionRow[]>;
+  devinUsageTotals(sessionId: string, upToRowId: number): Promise<DevinUsageTotal[]>;
+  devinUsageSince(afterRowId: number, limit: number): Promise<DevinUsageRow[]>;
+  devinDefaultModel(): Promise<string | null>;
+}

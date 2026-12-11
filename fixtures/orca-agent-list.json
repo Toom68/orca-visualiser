@@ -1,0 +1,236 @@
+{
+  "id": "8f9379dd-46bf-4bab-855b-e9ee65a6d5a6",
+  "ok": true,
+  "result": {
+    "agents": [
+      {
+        "orcaSessionId": "codex_319ab4fe_6238_4d68_903b_de148e120a63",
+        "kind": "chat",
+        "agent": "codex",
+        "state": "done",
+        "worktreeId": "3c92c81e-ba19-49f3-b00d-6658f9f395f5::C:/Users/tomy/orca/workspaces/profitroblox/main",
+        "workspace": "main",
+        "repo": "profitroblox",
+        "hostId": "local",
+        "paneKey": "structured-agent-session-codex_319ab4fe_6238_4d68_903b_de148e120a63:3548cccf-30e4-48ce-a570-01e3b1b0857f",
+        "title": "Orchestrate Profitable Roblox Games",
+        "lastAssistantMessage": "It opened as a **terminal tab, rather than a chat**. I’ve brought it into view. It’s connected, writable, and has acknowledged the master brief; you can type into its “Ask Devin…” prompt. You can leav",
+        "updatedAt": 1794920143742
+      },
+      {
+        "orcaSessionId": "17f9bec3-1a9d-49a0-86e0-8d0d15598f25",
+        "kind": "terminal",
+        "agent": "devin",
+        "state": "working",
+        "worktreeId": "7955e474-050c-4862-a22c-5f46dd4e425b::C:/Users/tomy/orca/workspaces/project-portfolio/anchovy",
+        "workspace": "Polish github profile",
+        "repo": "project-portfolio",
+        "hostId": "local",
+        "paneKey": "b9c68f65-f398-4800-9019-7351e7a518b6:7ef46ac1-4f88-4198-b1bb-f941d047a438",
+        "title": null,
+        "lastAssistantMessage": null,
+        "updatedAt": 1796952714400
+      },
+      {
+        "orcaSessionId": null,
+        "kind": "terminal",
+        "agent": "devin",
+        "state": "done",
+        "worktreeId": "df26ac22-c754-4c1b-9238-32146a7a270a::C:/Users/tomy/orca/projects/rshunter",
+        "workspace": "master",
+        "repo": "rshunter",
+        "hostId": "local",
+        "paneKey": "ca334414-84a5-4c73-a3d6-503ce7a5c505:73aa594c-955e-4d3f-9c61-2bb2658bbc99",
+        "title": "data-real (SWE-2.1 fast)",
+        "lastAssistantMessage": null,
+        "updatedAt": 1796444063716
+      },
+      {
+        "orcaSessionId": null,
+        "kind": "terminal",
+        "agent": "devin",
+        "state": "done",
+        "worktreeId": "df26ac22-c754-4c1b-9238-32146a7a270a::C:/Users/tomy/orca/projects/rshunter",
+        "workspace": "master",
+        "repo": "rshunter",
+        "hostId": "local",
+        "paneKey": "31508d40-39a0-4c46-80f7-498da1751365:c0feea34-4aaa-4bcb-a3d3-fdd494ff5d91",
+        "title": "frontend (SWE-2.1 fast)",
+        "lastAssistantMessage": null,
+        "updatedAt": 1796444063789
+      },
+      {
+        "orcaSessionId": null,
+        "kind": "terminal",
+        "agent": "devin",
+        "state": "done",
+        "worktreeId": "df26ac22-c754-4c1b-9238-32146a7a270a::C:/Users/tomy/orca/projects/rshunter",
+        "workspace": "master",
+        "repo": "rshunter",
+        "hostId": "local",
+        "paneKey": "f111d0ce-7e48-4159-8d6b-c089f13ce376:9f44c236-168e-4a8c-8e13-c6ff672c3b36",
+        "title": "sign-images research (Opus 5.5)",
+        "lastAssistantMessage": null,
+        "updatedAt": 1796444063816
+      },
+      {
+        "orcaSessionId": null,
+        "kind": "terminal",
+        "agent": "devin",
+        "state": "done",
+        "worktreeId": "df26ac22-c754-4c1b-9238-32146a7a270a::C:/Users/tomy/orca/projects/rshunter",
+        "workspace": "master",
+        "repo": "rshunter",
+        "hostId": "local",
+        "paneKey": "836c9e09-2d56-4971-8df1-6a14c28ef9f5:01070702-7b9b-400a-baec-b5badf0dc8b7",
+        "title": null,
+        "lastAssistantMessage": null,
+        "updatedAt": 1796444067784
+      },
+      {
+        "orcaSessionId": "codex_b2dac617_3185_49b0_92eb_515b0c6a693d",
+        "kind": "terminal",
+        "agent": "codex",
+        "state": "done",
+        "worktreeId": "de104f24-7a4b-4f50-a61f-4e5dd7067df6::C:/Users/tomy/orca/workspaces/englishrq/sponge",
+        "workspace": "Fix virus protection toggle",
+        "repo": "englishrq",
+        "hostId": "local",
+        "paneKey": "50f0ea12-dc94-4ca4-83d8-0bbe0cadd4be:ee68a406-acc4-4f22-a3d5-8fd961129e38",
+        "title": "Fix real-time protection",
+        "lastAssistantMessage": "I’ve started removal. A window titled **Malwarebytes Uninstaller** is open and needs you to finish its prompts: choose **No special reason → Next → Uninstall Malwarebytes**, then complete the uninstall.\n\nTell me when it finishes, and I’ll check whether Defender has turned back on.\n\nThe [Computer Use guidance](C:/Users/tomy/.codex/plugins/cache/openai-bundled/computer-use/26.1120.50957/docs/guidance.md) says “Do not automate Windows security or anti-malware apps,” so I can’t complete those clicks for you.",
+        "updatedAt": 1796444735107
+      },
+      {
+        "orcaSessionId": "fed0cf25-dbf6-42ac-80f3-adba9e2666ce",
+        "kind": "terminal",
+        "agent": "devin",
+        "state": "done",
+        "worktreeId": "0f27ce0f-6961-47d4-8faf-dc61b47db583::C:/Users/tomy/orca/workspaces/fixpowershellpopup/orc",
+        "workspace": "orc",
+        "repo": "fixpowershellpopup",
+        "hostId": "local",
+        "paneKey": "4ba56a9b-48e3-4420-80c0-c51e2c41f294:b8bbfd12-60c2-446f-8aa1-1ffa79556423",
+        "title": "npm",
+        "lastAssistantMessage": null,
+        "updatedAt": 1796639279352
+      },
+      {
+        "orcaSessionId": null,
+        "kind": "terminal",
+        "agent": "devin",
+        "state": "done",
+        "worktreeId": "bc16c163-c3b0-4ade-aa61-e0f5855ab3b5::C:/Users/tomy/orca/workspaces/multiagentcouncil/Toom68-main",
+        "workspace": "Toom68/main",
+        "repo": "multiagentcouncil",
+        "hostId": "local",
+        "paneKey": "a1280372-739a-4ab1-8b94-ee7e1e35bb16:a5f96990-61d1-4196-be1d-78a70f33a7cf",
+        "title": "always-wake (opus)",
+        "lastAssistantMessage": "The three wake gaps are fixed. `init`, `approve` and `status` now always try to capture a recipient, and each recipient carries a fallback address. When no recipient exists, a visible warning appears. Everything was tested against the fake-orca fixtures only; nothing has been checked against a real Orca host yet.\n\n**Tests:** the full suite (built in `.dist-wake`) ran 871 tests: 868 passed, 0 failed, 3 skipped (the usual Windows symlink skips). That includes `progress.test` 62/62 and `cli.test` 99/99. `.dist-wake` is deleted, `dist/` is untouched, and I made no git changes.\n\n**What changed:**\n- **Capture:** the order is `--notify`, then `orchestration run-current`, then `ORCA_TERMINAL_HANDLE`. `run-current` is now tried whenever the Orca CLI can be found, not only when the handle is set. The council's own child Run is never accepted from `run-current`. \"First durable target wins, explicit overrides\" and the lock are unchanged.\n- **Status capture:** `status` only captures when no recipient is saved yet, or when you pass `--notify`. If it has no evidence at all, it writes nothing.\n- **Fallback recipient:** the recipient file can now hold a `fallbackTo` address. This is the same caller's second-best address: its terminal when the primary is a run or dispatch, its Run when the primary is a terminal. It is never the primary itself and never a council-owned identity; I added a guard so participant terminals are refused too.\n  - Old recipient files, including the `capturedAt` shape, still load and behave as before.\n  - An existing recipient only gains a fallback when the new evidence names the kept target, so a different caller can't add one.\n- **Fallback send:** this happens only after `refused`, `refused_final` or `invalid_recipient` on the primary. It goes to a separate outbox record (`<intent>#fallback`). The budget is charged before the host call, the target is re-checked against council identities at send time, and it is sent once and never retried.\n  - Outcomes of `unknown`, `sending`, timeout or a thrown error never trigger it.\n  - It is skipped when the fallback equals the primary.\n- **No-wake warning:** `init`, `start-supervisor` (launched and paused), `approve` and `status` add a top-level `wakeWarning` plus a `WARNING:` line in human output. `status` also adds `notifyState` with `notify`, `fallback`, `source`, delivery counts and outbox state. All JSON changes are additive.\n\n**Test and behaviour changes you should know about:**\n- Two existing approve tests now count only supervisor wakes, because `approve` now captures the caller and sends it a separate approval notice. I added an assertion that this notice arrives.\n- The existing refusal-retry test now uses a recipient with no fallback, so it still covers the original single-target behaviour.\n- A dedicated supervisor's own handle can no longer become the recipient or the fallback during `supervise` backfill. This is stricter than before.\n\n**Still open:** a host refusal that the adapter marks as uncertain is still recorded as `unknown`, so it does not trigger the fallback. I left that classification unchanged.\n\n## DOC FACTS\n- **Automatic capture:** an agent running `council init … --json` inside its own Orca terminal gets a recipient with no flag needed. If it coordinates a Run, the recipient is `run:<runId>` with its terminal handle as fallback. Otherwise it is `term_…` with no fallback.\n- **How to confirm at init:** in the JSON, `notifyRecipient.captured === true`, the target is in `notifyRecipient.recipient`, the fallback (if any) is in `notifyRecipient.fallback`, and there is no top-level `wakeWarning`. Human output prints `wake recipient: <target> (fallback <target>)`.\n- **How to check later:** `council status --run <runDir> --json` shows `notifyState.notify` (`run:…`, `term_…` or `none`), `notifyState.fallback` and `notifyState.deliveries`.\n- **If capture failed** (`wakeWarning` is present and `notifyRecipient.reason` says why): run `council status --run <runDir> --notify <target>`. `init`, `approve` and `start-supervisor` accept `--notify` too. For `<target>`, use the agent's own `ORCA_TERMINAL_HANDLE` value (`term_…`), or `run:<runId>` from `orca orchestration run-current --json`, or `dispatch:<id>` for a dispatched worker. Otherwise, poll `status`.\n- **When the fallback is used:** only after the primary has provably not received a wake, once per milestone. A send with an unknown outcome is never resent anywhere.\n\nFiles changed: `src/progress.ts`, `src/cli.ts`, `test/progress.test.ts`, `test/cli.test.ts`. The full report, including these DOC FACTS, is in `C:\\Users\\tomy\\AppData\\Local\\Temp\\task_5c9355d0b92a-wake-report.md`. `worker_done` was sent and recorded as `msg_86536442164a`.",
+        "updatedAt": 1796557849612
+      },
+      {
+        "orcaSessionId": null,
+        "kind": "terminal",
+        "agent": "devin",
+        "state": "done",
+        "worktreeId": "bc16c163-c3b0-4ade-aa61-e0f5855ab3b5::C:/Users/tomy/orca/workspaces/multiagentcouncil/Toom68-main",
+        "workspace": "Toom68/main",
+        "repo": "multiagentcouncil",
+        "hostId": "local",
+        "paneKey": "713b0adc-1bca-4e38-9212-e6b45b1c2c5e:630578ba-ae8f-4f1c-bdfc-c1ba12d1d4fe",
+        "title": "wake+bypass docs (swe-2-max)",
+        "lastAssistantMessage": "Task complete. `worker_done` confirmed (`msg_53db036d7b2b`).\n\nSummary of changes — docs only, no code touched, nothing committed:\n\n- **`skills/council/SKILL.md`**: added the default permission-posture ask (one question in the same selection conversation, bypass recommended for routine councils, applied per-lane across all `AgentChoice.permissionMode`) and a `notifyRecipient.captured`/`wakeWarning` check comment after `init` in the runbook.\n- **`references/selection.md`**: new \"Permission posture — asked by default\" section with per-lane bypass mappings, decline→default/auto fallback, and config-pinning rules; precedence item 3 updated to point at it.\n- **`references/operations.md`**: new \"Wake delivery — recipient capture and fallback\" section (capture order, `notifyState` fields, `--notify` recovery, one-shot `#fallback` semantics, marked not live-verified); updated the `recipient.json` bullet with `fallbackTo`.\n- **`templates/council.config.template.json`**: added a `_comment` key with the per-lane posture vocabulary (valid JSON, ignored by config validation).\n- **`docs/USAGE.md`**: `--notify` on the `status`/`approve`/`start-supervisor` signatures, `notifyState`/`wakeWarning` output docs, expanded init capture-order text, progress-wakes fallback bullet — and fixed the stale claim that `status` \"never captures a recipient\".\n- **`docs/ORCA-COMPATIBILITY.md`**: caveat #12 noting always-attempt capture and the single journaled fallback send, marked fixture-tested/live-unverified.",
+        "updatedAt": 1796558157070
+      },
+      {
+        "orcaSessionId": "devin_f165ff89_bb68_40d7_a0a6_9bdb68e668d3",
+        "kind": "terminal",
+        "agent": "devin",
+        "state": "done",
+        "worktreeId": "bc16c163-c3b0-4ade-aa61-e0f5855ab3b5::C:/Users/tomy/orca/workspaces/multiagentcouncil/Toom68-main",
+        "workspace": "Toom68/main",
+        "repo": "multiagentcouncil",
+        "hostId": "local",
+        "paneKey": "324c9918-0821-47cb-bb5b-802e6e892385:94feb5fc-98d4-4f2b-a257-437532e115c7",
+        "title": "Council release coordinator",
+        "lastAssistantMessage": null,
+        "updatedAt": 1796639291142
+      },
+      {
+        "orcaSessionId": null,
+        "kind": "terminal",
+        "agent": "codex",
+        "state": "done",
+        "worktreeId": "dd215e1f-ba5f-4aa8-82e4-4daf69abcb6c::C:/Users/tomy/orca/workspaces/osintGPT/maker",
+        "workspace": "maker",
+        "repo": "osintGPT",
+        "hostId": "local",
+        "paneKey": "6ad35fcd-1421-46f5-b3c7-8169f2eee0d4:a070ef10-e1c9-4802-bc17-3ed8e1694a7a",
+        "title": "Continue Devin’s job",
+        "lastAssistantMessage": null,
+        "updatedAt": 1794706625349
+      },
+      {
+        "orcaSessionId": "devin_df80fef4_3d75_46ef_b262_0a1923c73da9",
+        "kind": "terminal",
+        "agent": "devin",
+        "state": "done",
+        "worktreeId": "1a8e0341-2d71-472f-8080-b8311f1612c4::C:/Users/tomy/orca/workspaces/ram-borrower/wahoo",
+        "workspace": "Feat remote agent ram",
+        "repo": "ram-borrower",
+        "hostId": "local",
+        "paneKey": "c4b6ea9c-632f-4c67-890c-5d242dc419d2:0a8f1243-66d4-4fee-badf-e7f5c80a6388",
+        "title": null,
+        "lastAssistantMessage": null,
+        "updatedAt": 1796906096461
+      },
+      {
+        "orcaSessionId": null,
+        "kind": "terminal",
+        "agent": "devin",
+        "state": "working",
+        "worktreeId": "c56db91a-aedc-43fc-a7d0-aecba5e9804c::C:\\Users\\tomy\\Downloads\\hell-bass::workspace:e4518a25-1468-4f4e-88ee-2809e812aeb7",
+        "workspace": "Devin ORchestration",
+        "repo": "hell-bass",
+        "hostId": "local",
+        "paneKey": "e85793a3-9883-4d44-a5ce-af0995c069a1:cd1ab79c-73b7-4c9d-acbc-f68168289fc1",
+        "title": "worker-task_9842533a3c07",
+        "lastAssistantMessage": null,
+        "updatedAt": 1792651179002
+      },
+      {
+        "orcaSessionId": null,
+        "kind": "terminal",
+        "agent": "devin",
+        "state": "working",
+        "worktreeId": "c56db91a-aedc-43fc-a7d0-aecba5e9804c::C:\\Users\\tomy\\Downloads\\hell-bass::workspace:e4518a25-1468-4f4e-88ee-2809e812aeb7",
+        "workspace": "Devin ORchestration",
+        "repo": "hell-bass",
+        "hostId": "local",
+        "paneKey": "6cc6bcab-3ee6-416c-88ee-bd0fa003aba2:5d51621c-a40e-4409-b6aa-80d588d65ac6",
+        "title": "worker-task_edb132610b5c",
+        "lastAssistantMessage": null,
+        "updatedAt": 1792651179002
+      }
+    ],
+    "truncated": false,
+    "hostScope": {
+      "hostIds": [
+        "local"
+      ],
+      "omittedHostIds": [
+        "runtime:0aaf1b9f-c9cf-4fe3-a425-bd7d346dfd18"
+      ],
+      "omittedHostSelectors": [
+        {
+          "hostId": "runtime:0aaf1b9f-c9cf-4fe3-a425-bd7d346dfd18",
+          "selector": "--environment downstairs"
+        }
+      ]
+    }
+  },
+  "_meta": {
+    "runtimeId": "bf27d503-dfaf-4604-b890-3a2b3bf7f20e"
+  }
+}
