@@ -1,0 +1,129 @@
+# Orca Visualiser
+
+A native desktop app that turns your running Orca agent
+fleet into a live trading-floor wheel: the coordinator in the centre, agents orbiting
+on a ring, their branches and worktrees arcing around the outside, messages streaming
+between them — and anything stuck, lit up so you cannot miss it.
+
+![Stress mode, 15 agents](docs/screenshots/stress-1920x1080.png)
+
+<p align="center"><em>Stress mode with 15 synthetic agents. Two of them are stalled — see the orange rings.</em></p>
+
+![Live mode, first run](docs/screenshots/live-first-run.png)
+
+<p align="center"><em>The first live run: the app visualizing the very run that built it. The event
+feed shows the integration commit landing in real time; both workers report DONE in the
+latest-report panel; branch arcs carry real line counts.</em></p>
+
+## Why it exists
+
+Orchestrating several AI workers at once means answering the same questions over and
+over: *Is it actually working? Did my message even arrive? Which branch is that on?
+How much RAM is this eating? What did it last report?* The answers exist — in the Orca
+CLI, in Devin's session database, in git — but scattered across tools that each need
+polling. Orca Visualiser puts every one of those answers on a single screen, live.
+
+**Every number on screen traces to real data.** If a value can't be read, the app
+shows `n/a` and the source-health badge in the header goes red. Nothing is fabricated,
+ever — a test in the repo (the read-only guard) enforces the rules mechanically.
+
+## The wheel
+
+- **Centre** — the coordinator, with the run's objective and id.
+- **Inner ring** — one node per agent: model label, task title, state tick/cross,
+  animated message lines when mail moves.
+- **Outer arcs** — branches/worktrees, length-weighted, with real committed (+/−)
+  line counts and commit counts from git.
+- **Orange rings** — stalled deliveries. More below.
+- **Left rail** — agents running, open/completed/failed tasks, messages per minute,
+  RAM used.
+- **Right rail** — the latest worker report (the actual mail body), task list.
+- **Bottom** — RAM usage as candlesticks with start/done/fail/stall markers, and the
+  event feed styled as `tail -f orca.log`.
+
+## Stalled-delivery detection
+
+The headline feature. Three rules, all computed from live Orca state:
+
+1. **stuck_starting** — a dispatch sits in `starting` / `awaiting_agent` for over a
+   minute. The worker never even booted.
+2. **unverifiable_with_mail** — Orca can't verify the worker's liveness *and* it has
+   undelivered mail. Fires immediately: that combination is inherently broken.
+3. **mail_undelivered** — mail has been queued for over a minute while the agent is
+   idle at its prompt.
+
+These were validated by reality while building the app: a worker's model quota ran
+out mid-task, its session liveness went `unverifiable`, and a queued message sat
+undelivered — exactly the failure this app exists to surface.
+
+## Modes
+
+| Mode | Data | How |
+|---|---|---|
+| **Live** | Real Orca CLI, Devin `sessions.db`, git | Default inside the native app |
+| **Demo** | Scripted replay of captured real fixtures | `?mode=demo` (default in a plain browser) — always labelled DEMO |
+| **Stress** | Seeded synthetic fleet, up to 15+ agents | `?mode=stress&agents=15` — always labelled STRESS |
+
+All three run the *same* collector pipeline (parse → normalize → stall detection →
+diff → events); only the data bridge differs. Demo/stress can never be mistaken for
+live data: the badge reads the source's own mode.
+
+## Honest-data engineering
+
+- The Rust bridge executes a fixed allowlist of **read-only** Orca/git commands —
+  no shell, 8 s timeout, output caps, concurrency limited to 2. Even `orca
+  orchestration check` is excluded: it marks mail as handled, which is a mutation.
+- A repo-wide test (`readonly-guard.test.ts`) scans every TypeScript and Rust source
+  for mutating orchestration subcommands and shell-spawn imports, and fails the build
+  if any appear.
+- Devin's `sessions.db` is opened read-only (`SQLITE_OPEN_READ_ONLY` + `PRAGMA
+  query_only`). Token usage and per-model spend come straight from message metadata;
+  free models (like SWE-2.1 Max) cost nothing and are counted as nothing.
+- RAM figures come from `orca diagnostics memory`; branch stats from `git` itself.
+
+## Performance
+
+Measured with 15 agents and a busy feed at 1920×1080: average frame **16.7 ms
+(~60 fps)**, p99 16.8 ms, with instrumented JS work of ~1.2 ms/frame — over 6×
+headroom inside the frame budget. Canvas sprites are pre-rendered; there is no
+per-frame shadow blur; one `requestAnimationFrame` loop drives everything. Reduced
+motion is respected: no rotation, no pulses, instant fades.
+
+## Auto-updates
+
+The app uses the Tauri updater signed with a minisign keypair. Public-key verification
+is baked into the binary; release artifacts are built and signed by GitHub Actions
+(`.github/workflows/release.yml`) and published to GitHub Releases for Windows and
+macOS (universal binary). The app checks on launch and every 6 hours, and offers a
+restart-to-update toast.
+
+## Development
+
+```sh
+npm install
+npm start          # tauri dev: native window, live mode
+npm run dev        # vite only: browser, demo mode
+npm test           # vitest: collector, renderer, read-only guard
+npm run typecheck
+npm run build
+npm run test:rust  # cargo unit tests for the bridge
+```
+
+Layout:
+
+```
+src/shared/contract.ts   the data contract every layer codes against
+src/collector/           parsing, normalization, stall detection, diffing, polling
+src/renderer/            canvas wheel, HUD, feed, RAM candles
+src/controls/            liquid-glass React island (mode tabs, run picker, record)
+src/demo/                fixture-derived demo replay + synthetic stress source
+src-tauri/src/bridge/    read-only process execution + sessions.db access
+```
+
+## Status
+
+Windows is the primary development platform and is verified end-to-end. macOS builds
+(runner: `macos-latest`, universal) are produced by CI; runtime verification on real
+Apple silicon hardware is pending. Update artifacts are signed independently of Apple
+code signing; Gatekeeper friction on macOS is expected until the app is notarized
+with a paid Apple Developer certificate.
