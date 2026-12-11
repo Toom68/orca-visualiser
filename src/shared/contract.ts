@@ -184,6 +184,7 @@ export interface VizState {
   mode: DataMode;
   generatedAtMs: number;
   run: RunInfo | null;
+  runs: RunInfo[];
   coordinator: AgentNode | null;
   agents: AgentNode[];
   branches: BranchNode[];
@@ -236,6 +237,7 @@ export interface VizSource {
   readonly mode: DataMode;
   start(onMessage: (msg: StreamMessage) => void): void;
   stop(): void;
+  setPinnedRun(runId: string | null): void;
 }
 
 export type SourceRequest =
