@@ -67,6 +67,42 @@ All three run the *same* collector pipeline (parse â†’ normalize â†’ stall detec
 diff â†’ events); only the data bridge differs. Demo/stress can never be mistaken for
 live data: the badge reads the source's own mode.
 
+## Now playing
+
+The wheel can carry one small media strip along the bottom edge of the arena. It is
+**not a streaming integration**: it follows whatever the operating system itself says
+is playing on this machine. On Windows it reads GSMTC through the WinRT
+`Windows.Media.Control` API; on macOS it runs the vendored, BSD-3-clause
+[`mediaremote-adapter`](third_party/mediaremote-adapter/UPSTREAM.md) against the bundled
+MediaRemote framework. There is no account login, no OAuth token, no Web API client, and
+no network lookup for metadata or artwork. The CSP still has no remote image or connect
+origin; artwork crosses the local Tauri boundary as bytes and is printed as a dithered
+monochrome plate.
+
+The strip is absent from layout when no OS media session exists. It uses dot-matrix type
+for track and artist, standard UI type for the transport controls and time, a one-pixel
+progress hairline, and only back/play-pause/next. When paused it dims rather than
+competing with the orange stall alarm. Missing artwork is rendered as a generated print
+plate — deliberately not a broken image or a music-note placeholder. Album art is not
+signal colour: the source image is downscaled, ordered-Bayer dithered, cached per track,
+and never animated. A pure 1-bit plate was tried first; at 54 CSS px real photographic
+covers collapsed into illegible speckle, so the shipped plate uses the documented
+four-level exception while staying strictly monochrome.
+
+Fixture review is local and deterministic:
+
+- `?demo-music` — playing session cycling two bundled public-domain covers
+- `?demo-music=paused` — dimmed paused state
+- `?demo-music=no-art` — generated no-artwork plate
+- `?demo-music=long-title` — slow marquee; add `&motion=reduced` for ellipsis
+- `?demo-music=none` — nothing playing, strip removed
+
+The macOS framework is built from the pinned vendored source by
+`scripts/build-mediaremote-adapter.sh`, with both arm64 and x86_64 slices requested for
+universal release builds. The adapter's BSD license is bundled beside it. The script and
+framework are only used on macOS; Windows uses the native `windows` crate path and needs
+no helper process.
+
 ## Use it with your own Orca
 
 Orca Visualiser is a local observer for the machine it runs on. It needs:

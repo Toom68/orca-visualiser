@@ -40,7 +40,12 @@
     "macOS": {
       "signingIdentity": "-"
     },
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": true,
+    "resources": [
+      "resources/mediaremote-adapter/mediaremote-adapter.pl",
+      "resources/mediaremote-adapter/LICENSE.mediaremote-adapter",
+      "resources/mediaremote-adapter/MediaRemoteAdapter.framework"
+    ]
   },
   "plugins": {
     "updater": {

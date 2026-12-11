@@ -18,6 +18,7 @@ export interface RendererOptions {
 
 export interface Renderer {
   readonly controlsHost: HTMLElement;
+  readonly musicHost: HTMLElement;
   setSourceMode(mode: DataMode | null): void;
   setState(state: VizState): void;
   pushEvents(events: VizEvent[]): void;
@@ -225,6 +226,7 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
 
   return {
     controlsHost: refs.controlsHost,
+    musicHost: refs.musicHost,
     setSourceMode(mode) {
       refs.stage.dataset.sourceMode = mode ?? 'none';
       hud.setMode(mode);

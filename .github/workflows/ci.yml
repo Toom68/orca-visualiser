@@ -37,5 +37,6 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      - run: ./scripts/build-mediaremote-adapter.sh
       - run: npm run build
       - run: cargo check --manifest-path src-tauri/Cargo.toml

@@ -1,7 +1,7 @@
 import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 
-import type { Bridge, DevinDialogueRow, DevinSessionRow, DevinUsageRow, DevinUsageTotal, MachineSettings, MachineStatus, SourceRequest, SourceResult, VizState } from '../shared/contract';
+import type { Bridge, DevinDialogueRow, DevinSessionRow, DevinUsageRow, DevinUsageTotal, MachineSettings, MachineStatus, NowPlayingSnapshot, NowPlayingTransportCommand, SourceRequest, SourceResult, VizState } from '../shared/contract';
 import { createVizStateSnapshotMeta } from './vizstate-snapshot';
 
 let cachedAppVersion: Promise<string> | null = null;
@@ -48,6 +48,20 @@ export function createTauriBridge(): Bridge {
         stateJson: JSON.stringify(state),
         meta: createVizStateSnapshotMeta(state, await appVersion()),
       });
+    },
+    async nowPlaying(): Promise<NowPlayingSnapshot | null> {
+      try {
+        return await invoke<NowPlayingSnapshot | null>('now_playing_snapshot');
+      } catch {
+        return null;
+      }
+    },
+    async controlNowPlaying(command: NowPlayingTransportCommand): Promise<boolean> {
+      try {
+        return await invoke<boolean>('now_playing_control', { command });
+      } catch {
+        return false;
+      }
     },
   };
 }

@@ -211,6 +211,39 @@ export interface VizState {
   sources: Record<SourceName, SourceStatus>;
 }
 
+export type NowPlayingPlaybackStatus = 'playing' | 'paused' | 'unknown';
+
+export type NowPlayingTransportCommand = 'previous' | 'toggle' | 'next';
+
+export interface NowPlayingArtwork {
+  /** Base64-encoded image bytes supplied by the operating system, never a network URL. */
+  bytesBase64: string;
+  mimeType: string | null;
+}
+
+export interface NowPlayingCapabilities {
+  previous: boolean;
+  toggle: boolean;
+  next: boolean;
+}
+
+export interface NowPlayingSnapshot {
+  status: NowPlayingPlaybackStatus;
+  title: string;
+  artist: string | null;
+  album: string | null;
+  player: string | null;
+  sessionId: string | null;
+  durationMs: number | null;
+  positionMs: number | null;
+  /** Wall-clock time at which positionMs was sampled, in Unix milliseconds. */
+  positionUpdatedAtMs: number | null;
+  playbackRate: number | null;
+  artwork: NowPlayingArtwork | null;
+  capabilities: NowPlayingCapabilities;
+  updatedAtMs: number;
+}
+
 export type EventType =
   | 'agent_started'
   | 'agent_stopped'
@@ -411,4 +444,6 @@ export interface Bridge {
   machineSettings(): Promise<MachineSettings>;
   saveMachineSettings(settings: MachineSettings): Promise<MachineStatus>;
   writeVizStateSnapshot?(state: VizState): Promise<void>;
+  nowPlaying?(): Promise<NowPlayingSnapshot | null>;
+  controlNowPlaying?(command: NowPlayingTransportCommand): Promise<boolean>;
 }

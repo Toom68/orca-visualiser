@@ -34,6 +34,7 @@ export interface StageRefs {
   feedClip: HTMLElement;
   feedCount: HTMLElement;
   fps: HTMLElement;
+  musicHost: HTMLElement;
 }
 
 const FIN_PATH = 'M3 20 C 9 18, 14 10, 17.6 2.6 C 18.8 10, 22.4 16, 29 20 Z';
@@ -68,7 +69,7 @@ export function buildStage(root: HTMLElement): StageRefs {
   </header>
 
   <div class="arena-frame"></div>
-  <div class="wheel-wrap"><canvas class="wheel-canvas" role="img" aria-label="Agent wheel: coordinator in the centre, workers on the inner ring, branches on the outer ring"></canvas></div>
+  <div class="wheel-wrap"><canvas class="wheel-canvas" role="img" aria-label="Agent wheel: coordinator in the centre, workers on the inner ring, branches on the outer ring"></canvas><div class="music-host"></div></div>
 
   <section class="col-left" aria-label="Run counters">
     <h2 class="cap">Run wheel <span class="cap-sub" data-wheel-sub></span></h2>
@@ -163,5 +164,6 @@ export function buildStage(root: HTMLElement): StageRefs {
     feedClip: q('.feed-clip'),
     feedCount: q('.feed-count'),
     fps: q('.fps'),
+    musicHost: q('.music-host'),
   };
 }
