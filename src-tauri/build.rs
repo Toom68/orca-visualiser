@@ -7,6 +7,10 @@ fn main() {
             "devin_usage_totals",
             "devin_usage_since",
             "devin_default_model",
+            "machine_status",
+            "machine_settings",
+            "save_machine_settings",
+            "write_vizstate_snapshot",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

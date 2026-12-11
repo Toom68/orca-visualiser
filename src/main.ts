@@ -49,10 +49,11 @@ async function start(): Promise<void> {
   const bridge = createTauriBridge();
   let booted = false;
   let capabilities: CollectorCapabilities = {};
+  let lastStatus: MachineStatus | null = null;
   const startLive = (): void => {
     if (booted) return;
     booted = true;
-    startApp(app, 'live', capabilities);
+    startApp(app, 'live', capabilities, () => lastStatus);
   };
 
   const onboarding = createOnboarding({
@@ -68,7 +69,6 @@ async function start(): Promise<void> {
     },
   });
   document.body.append(onboarding.element);
-  let lastStatus: MachineStatus | null = null;
   document.addEventListener('click', (event) => {
     if (!(event.target instanceof Element) || !event.target.closest('.machine-settings-button') || !lastStatus) return;
     onboarding.show(lastStatus);

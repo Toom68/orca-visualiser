@@ -194,6 +194,7 @@ export interface VizState {
   stats: Stats;
   ramSeries: RamPoint[];
   markers: Marker[];
+  machine: MachineStatus | null;
   sources: Record<SourceName, SourceStatus>;
 }
 
@@ -383,4 +384,5 @@ export interface Bridge {
   machineStatus(force?: boolean): Promise<MachineStatus>;
   machineSettings(): Promise<MachineSettings>;
   saveMachineSettings(settings: MachineSettings): Promise<MachineStatus>;
+  writeVizStateSnapshot?(state: VizState): Promise<void>;
 }

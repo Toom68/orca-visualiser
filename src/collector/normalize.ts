@@ -9,6 +9,7 @@ import {
   type DevinUsageRow,
   type DevinUsageTotal,
   type GitStatsRaw,
+  type MachineStatus,
   type MessageEdge,
   type RamPoint,
   type Report,
@@ -44,6 +45,7 @@ export interface NormalizeRaw {
   devinUsageRows?: DevinUsageRow[];
   devinModels?: ModelCatalog | null;
   devinDefaultModel?: string | null;
+  machineStatus?: MachineStatus | null;
 }
 
 export interface NormalizeOptions {
@@ -894,6 +896,7 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
     stats,
     ramSeries,
     markers: markers.slice(-200),
+    machine: raw.machineStatus !== undefined ? raw.machineStatus : prev?.machine ?? null,
     sources: sourceStatuses(options.sources, prev),
   };
   trackerByState.set(state, tracker);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Bridge, DevinSessionRow, DevinUsageRow, DevinUsageTotal, MachineSettings, MachineStatus, SourceRequest, SourceResult, StreamMessage } from '../shared/contract';
+import type { Bridge, DevinSessionRow, DevinUsageRow, DevinUsageTotal, MachineSettings, MachineStatus, SourceRequest, SourceResult, StreamMessage, VizState } from '../shared/contract';
 import { machineStatusExample } from '../onboarding/machine-examples';
 import { createCollector, type CollectorClock, type CollectorTimers } from './collector';
 
@@ -85,12 +85,21 @@ class TestBridge implements Bridge {
   workerWorkspace = 'repo::C:/repo/work';
   agentEntries: Array<Record<string, unknown>> = [];
   gitStatsErrorFor: ((path: string) => boolean) | null = null;
+  readonly vizStateWrites: VizState[] = [];
+  writeVizStateSnapshot?: (state: VizState) => Promise<void>;
   private agentsCalls = 0;
   private readonly gateWaiters: Array<() => void> = [];
   private readonly holdWaiters = new Map<string, Array<() => void>>();
   private readonly heldSources = new Set<string>();
 
   constructor(private readonly clock: ManualClock) {}
+
+  enableVizStateWrites(): void {
+    this.writeVizStateSnapshot = (state) => {
+      this.vizStateWrites.push(state);
+      return Promise.resolve();
+    };
+  }
 
   agentsCallCount(): number {
     return this.agentsCalls;
@@ -244,10 +253,13 @@ class TestBridge implements Bridge {
   }
 }
 
-function harness() {
+function harness(options: { vizStateWrites?: boolean } = {}) {
   const clock = new ManualClock();
   const timers = new ManualTimers(clock);
   const bridge = new TestBridge(clock);
+  if (options.vizStateWrites) {
+    bridge.enableVizStateWrites();
+  }
   const messages: StreamMessage[] = [];
   const collector = createCollector({ bridge, mode: 'live', clock, timers, random: () => 0 });
   return { clock, timers, bridge, messages, collector, start: () => collector.start((message) => messages.push(message)) };
@@ -336,6 +348,15 @@ describe('collector polling', () => {
     expect(bridge.usageSinceAfter[0]).toBe(100);
     expect(bridge.usageSinceAfter).toContain(600);
     expect(bridge.totalsSessionIds).toContain('session-1');
+    collector.stop();
+  });
+
+  it('invokes the host vizstate writer with assembled snapshots when available', async () => {
+    const { timers, bridge, start, collector } = harness({ vizStateWrites: true });
+    start();
+    await timers.advance(1_000);
+    expect(bridge.vizStateWrites.length).toBeGreaterThan(0);
+    expect(bridge.vizStateWrites[0]).toMatchObject({ version: 1, mode: 'live' });
     collector.stop();
   });
 

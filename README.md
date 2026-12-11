@@ -79,9 +79,11 @@ Orca Visualiser is a local observer for the machine it runs on. It needs:
 - **Devin's local `sessions.db`** if you want token and spend data. Missing or unreadable
   data is shown as `n/a` while the healthy sources keep running.
 
-The app is **read-only and local-only**. It never writes to Orca, git, or Devin's database;
-it executes fixed argument arrays without a shell, opens SQLite read-only with query-only
-mode, and does not send your paths, sessions, usage, or repository data anywhere.
+The app is **read-only and local-only** with respect to its sources. It never writes to Orca,
+git, or Devin's database; it executes fixed argument arrays without a shell, opens SQLite
+read-only with query-only mode, and does not send your paths, sessions, usage, or repository
+data anywhere. Its only intentional local writes are its settings file and the agent-facing
+snapshot cache below.
 
 On first launch the app probes the machine once, caches that probe, and explains exactly
 where it looked if something is missing. You can open demo mode in one click, re-check after
@@ -91,6 +93,36 @@ An Orca binary override is accepted only after the exact file executes `--versio
 successfully; it is passed as a path plus fixed argv, never interpolated into shell text.
 A Devin data override may point at the data directory, the `cli` directory, or a
 `sessions.db` file directly.
+
+## Agent-facing realtime state
+
+While live mode is running, the app publishes the same fused `VizState` that drives the
+instrument to a machine-local JSON cache:
+
+- Windows: `%APPDATA%\orca-visualiser\vizstate.json`
+- macOS: `$HOME/Library/Application Support/orca-visualiser/vizstate.json`
+- Linux: `${XDG_DATA_HOME:-$HOME/.local/share}/orca-visualiser/vizstate.json`
+
+Writes are throttled to at most once every ~2 seconds and are atomic (a temporary file is
+written and then renamed over the previous snapshot), so readers never see a partially
+written JSON document. The envelope carries a compact `meta` header with schema version,
+generation timestamp, and app version; the state itself is under `state`. If several app
+instances run at once they share the path and the last writer wins. If the timestamp is more
+than ~30 seconds old, treat the cache as stale: the app is not running, cannot write, or is
+stalled.
+
+Agents can read the fleet's state, liveness and stall reasons, queued message traffic,
+branches and tasks, host and per-agent RAM, machine provisioning, and per-source health.
+A ready-to-install skill lives at [`skill/orca-visualiser/SKILL.md`](skill/orca-visualiser/SKILL.md);
+it documents the schema and gives orchestrator agents exact `jq` recipes for memory-aware
+dispatch, stall triage, and fleet inspection. There is deliberately no HTTP server in v1;
+the cache is a file, not a control channel.
+
+**Privacy:** the snapshot never leaves the machine and there is no network listener, but it
+does contain operational metadata about *your* agents — redacted task and message text,
+workspace paths, branch names, RAM use, token use, and machine provisioning. Treat the file
+as local operational data. Agents are instructed to read it only and to re-derive critical
+facts from source when correctness matters.
 
 ## Honest-data engineering
 
