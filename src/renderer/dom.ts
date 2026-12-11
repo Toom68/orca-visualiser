@@ -1,0 +1,166 @@
+export interface StageRefs {
+  stage: HTMLElement;
+  topbar: HTMLElement;
+  controlsHost: HTMLElement;
+  runTitle: HTMLElement;
+  badge: HTMLElement;
+  badgeText: HTMLElement;
+  health: HTMLElement;
+  topRunning: HTMLElement;
+  topRam: HTMLElement;
+  topSpend: HTMLElement;
+  topSpendWrap: HTMLElement;
+  arena: HTMLElement;
+  wheelWrap: HTMLElement;
+  canvas: HTMLCanvasElement;
+  colLeft: HTMLElement;
+  colRight: HTMLElement;
+  wheelSub: HTMLElement;
+  stats: Record<'running' | 'open' | 'done' | 'failed' | 'mpm' | 'ram', { value: HTMLElement; sub: HTMLElement; root: HTMLElement }>;
+  ramBar: HTMLElement;
+  verdict: HTMLElement;
+  verdictWord: HTMLElement;
+  verdictWho: HTMLElement;
+  verdictSummary: HTMLElement;
+  verdictAgo: HTMLElement;
+  taskHead: HTMLElement;
+  taskList: HTMLElement;
+  chartPanel: HTMLElement;
+  chartCanvas: HTMLCanvasElement;
+  chartValue: HTMLElement;
+  chartSub: HTMLElement;
+  feedPanel: HTMLElement;
+  feedList: HTMLElement;
+  feedClip: HTMLElement;
+  feedCount: HTMLElement;
+  fps: HTMLElement;
+}
+
+const FIN_PATH = 'M3 20 C 9 18, 14 10, 17.6 2.6 C 18.8 10, 22.4 16, 29 20 Z';
+
+const STAT_DEFS: { key: keyof StageRefs['stats']; label: string; tone: string }[] = [
+  { key: 'running', label: 'Agents running', tone: 'working' },
+  { key: 'open', label: 'Open tasks', tone: 'waiting' },
+  { key: 'done', label: 'Completed', tone: 'done' },
+  { key: 'failed', label: 'Failed', tone: 'failed' },
+  { key: 'mpm', label: 'Messages per min', tone: 'send' },
+  { key: 'ram', label: 'RAM used, GB', tone: 'ram' },
+];
+
+export function buildStage(root: HTMLElement): StageRefs {
+  root.innerHTML = `
+<div class="stage" data-layout="landscape">
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 32 24" aria-hidden="true"><path d="${FIN_PATH}" /><path class="wave" d="M1 22.4 Q 8 20, 16 22.4 T 31 22.4" /></svg>
+      <span class="brand-name">Orca Visualiser</span>
+    </div>
+    <div class="mode-badge" data-kind="none" role="status"><span class="mode-dot"></span><span class="mode-text">CONNECTING</span></div>
+    <div class="health" aria-live="polite"></div>
+    <div class="run-title" aria-live="polite"></div>
+    <div class="controls-host"></div>
+    <div class="topstats">
+      <div class="ts"><span class="ts-v" data-ts="running">n/a</span><span class="ts-l">agents running</span></div>
+      <div class="ts"><span class="ts-v" data-ts="ram">n/a</span><span class="ts-l">RAM used</span></div>
+      <div class="ts ts-spend" hidden><span class="ts-v" data-ts="spend">n/a</span><span class="ts-l">spend <em>est.</em></span></div>
+    </div>
+  </header>
+
+  <div class="arena-frame"></div>
+  <div class="wheel-wrap"><canvas class="wheel-canvas" role="img" aria-label="Agent wheel: coordinator in the centre, workers on the inner ring, branches on the outer ring"></canvas></div>
+
+  <section class="col-left" aria-label="Run counters">
+    <h2 class="cap">Run wheel <span class="cap-sub" data-wheel-sub></span></h2>
+    <dl class="stats">
+      ${STAT_DEFS.map(
+        (s) => `<div class="stat" data-stat="${s.key}" data-tone="${s.tone}"><dt class="stat-l">${s.label}</dt><dd class="stat-v"><span class="num">n/a</span></dd><dd class="stat-sub"></dd></div>`,
+      ).join('')}
+    </dl>
+    <div class="ram-bar" aria-hidden="true"><i></i></div>
+  </section>
+
+  <section class="col-right" aria-label="Latest report and tasks">
+    <div class="verdict" data-outcome="none">
+      <div class="verdict-head"><h2 class="cap">Latest report</h2><span class="verdict-ago"></span></div>
+      <div class="verdict-word">n/a</div>
+      <div class="verdict-who"></div>
+      <p class="verdict-summary">No report has arrived yet.</p>
+    </div>
+    <div class="tasks">
+      <div class="tasks-head"><h2 class="cap">Tasks</h2><span class="tasks-count"></span></div>
+      <ul class="task-list"></ul>
+    </div>
+  </section>
+
+  <section class="panel chart" aria-label="RAM over time">
+    <div class="panel-head">
+      <h2 class="cap">RAM used</h2>
+      <div class="chart-val"><span class="chart-v">n/a</span><span class="chart-sub"></span></div>
+      <div class="legend" aria-hidden="true">
+        <span class="lg lg-start">start</span><span class="lg lg-done">done</span><span class="lg lg-fail">fail</span><span class="lg lg-stall">stall</span>
+      </div>
+    </div>
+    <div class="chart-body"><canvas class="chart-canvas" role="img" aria-label="RAM used over time as candles, with start, done, fail and stall markers"></canvas></div>
+  </section>
+
+  <section class="panel feed" aria-label="Event feed">
+    <div class="panel-head">
+      <h2 class="cap cap-mono"><span class="prompt">$</span> tail -f orca.log</h2>
+      <span class="feed-count">0 lines</span>
+    </div>
+    <div class="feed-clip"><ol class="feed-list" aria-live="off"></ol></div>
+  </section>
+
+  <div class="fps" hidden></div>
+</div>`;
+
+  const q = <T extends Element>(sel: string): T => {
+    const el = root.querySelector<T>(sel);
+    if (!el) throw new Error(`stage: missing ${sel}`);
+    return el;
+  };
+
+  const stats = {} as StageRefs['stats'];
+  for (const s of STAT_DEFS) {
+    const el = q<HTMLElement>(`[data-stat="${s.key}"]`);
+    stats[s.key] = { root: el, value: q<HTMLElement>(`[data-stat="${s.key}"] .num`), sub: q<HTMLElement>(`[data-stat="${s.key}"] .stat-sub`) };
+  }
+
+  return {
+    stage: q('.stage'),
+    topbar: q('.topbar'),
+    controlsHost: q('.controls-host'),
+    runTitle: q('.run-title'),
+    badge: q('.mode-badge'),
+    badgeText: q('.mode-text'),
+    health: q('.health'),
+    topRunning: q('[data-ts="running"]'),
+    topRam: q('[data-ts="ram"]'),
+    topSpend: q('[data-ts="spend"]'),
+    topSpendWrap: q('.ts-spend'),
+    arena: q('.arena-frame'),
+    wheelWrap: q('.wheel-wrap'),
+    canvas: q('.wheel-canvas'),
+    colLeft: q('.col-left'),
+    colRight: q('.col-right'),
+    wheelSub: q('[data-wheel-sub]'),
+    stats,
+    ramBar: q('.ram-bar i'),
+    verdict: q('.verdict'),
+    verdictWord: q('.verdict-word'),
+    verdictWho: q('.verdict-who'),
+    verdictSummary: q('.verdict-summary'),
+    verdictAgo: q('.verdict-ago'),
+    taskHead: q('.tasks-count'),
+    taskList: q('.task-list'),
+    chartPanel: q('.chart'),
+    chartCanvas: q('.chart-canvas'),
+    chartValue: q('.chart-v'),
+    chartSub: q('.chart-sub'),
+    feedPanel: q('.feed'),
+    feedList: q('.feed-list'),
+    feedClip: q('.feed-clip'),
+    feedCount: q('.feed-count'),
+    fps: q('.fps'),
+  };
+}
