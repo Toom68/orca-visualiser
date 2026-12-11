@@ -113,6 +113,43 @@ the same rules as the rest.
 - Grid lines hairline, axis labels mono dim.
 - Event markers keep semantic colors; stall marker hot orange.
 
+## Texture: ordered dithering — the one permitted texture
+
+The instrument's single texture is **ordered (Bayer) dithering** — the tonal language
+of wire-service print, LED matrix meters and 1-bit instrumentation. It is how this
+system renders tonal transition now that smooth gradients are banned. The user asked
+for this explicitly (2026-12-11) and it is part of the approved direction.
+
+Where it lives:
+
+- **The RAM meter is the signature use.** Candles or columns render as stippled
+  dot-matrix — value reads as dot density/pattern, like an LED level meter on an
+  instrument rack. Semantic green/red stays, muted as ever.
+- **Large tonal steps** (the hub recess, deep panel backing) may use a fine Bayer
+  transition band instead of a flat step or a gradient. Subtle: visible at squint
+  distance as print texture, invisible as noise.
+- **Empty and onboarding states** use dithered halftone artwork — never stock
+  illustration, never smooth-shaded art.
+- **The mode badge** is the single typographic exception in the system: it may be
+  rendered in dot-matrix caps, because that indicator on a physical instrument is a
+  dot-matrix LED. Monochrome paper-white (live) or muted amber (demo/stress). This
+  exception applies to the mode badge alone — all other text stays clean.
+
+Bans:
+
+- **Never on the stall alarm.** The hot orange stays pure, flat and untextured.
+  Signal clarity outranks texture.
+- **No dot-matrix typography anywhere else** — not numerals, not headings. Mono does
+  measurement, grotesque does voice, texture stays graphic.
+- **The dither never animates.** It is paper, not a screen effect. Data moves; the
+  print does not.
+- **No moiré.** Render at integer device pixels, pre-render small tiles (4×4 or 8×8
+  Bayer) into the existing sprite cache, verify at 1× and 2× devicePixelRatio and at
+  all three capture sizes. If a size moirés, the tile or the alignment is wrong —
+  fix it, don't ship it.
+- Frame budget unchanged: dithering must cost nothing measurable — it is cached
+  tiles, not per-pixel work.
+
 ## Verification bar
 
 - `impeccable detect` zero findings at 1920×1080, 1440×900 and portrait.
