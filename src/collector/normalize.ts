@@ -506,7 +506,8 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
     const session = sessionForDispatchIds(sessions, group.workers.map((worker) => worker.dispatchId));
     const task = taskById.get(newestWorker.taskId) ?? null;
     const currentTaskTitle = task ? redact(task.title) : null;
-    const model = session ? modelLabel(session.model, models) : modelFromTitle(relatedAgent?.title ?? null, models);
+    const sessionModel = session ? modelLabel(session.model, models) : null;
+    const model = sessionModel ?? modelFromTitle(relatedAgent?.title ?? null, models);
     const usage = usageForSession(session?.id ?? null, session?.model ?? null);
     const git = gitForPath(raw.gitStats, split.path);
     const prevNode = prevNodeById.get(group.id);
@@ -611,7 +612,7 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
       const context = workerContexts.get(node.id);
       return !context?.representative.settled && node.worktreeId === agent.worktreeId;
     });
-    if (overlapsActiveWorker) {
+    if (overlapsActiveWorker || (coordinatorSession && agent.orcaSessionId === coordinatorSession.id)) {
       continue;
     }
     const directSession = agent.orcaSessionId ? sessions.find((session) => session.id === agent.orcaSessionId) ?? null : null;
@@ -623,7 +624,7 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
       id: nodeId,
       role: 'agent',
       agent: agent.agent || 'unknown',
-      model: directSession ? modelLabel(directSession.model, models) : modelFromTitle(agent.title, models),
+      model: (directSession ? modelLabel(directSession.model, models) : null) ?? modelFromTitle(agent.title, models),
       title: agent.title ? redact(agent.title) : null,
       state: mapAgentState(agent.state),
       rawState: agent.state,

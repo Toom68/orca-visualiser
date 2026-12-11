@@ -11,9 +11,12 @@ function nextSeq(): number {
   return sequence;
 }
 
+function shorten(value: string, maxLength: number): string {
+  return value.length > maxLength ? `${value.slice(0, maxLength - 3)}...` : value;
+}
+
 function label(node: AgentNode): string {
-  const value = node.currentTaskTitle ?? node.title ?? node.id;
-  return value.length > 72 ? `${value.slice(0, 69)}...` : value;
+  return shorten(node.currentTaskTitle ?? node.title ?? node.id, 72);
 }
 
 function makeEvent(nowMs: number, event: Omit<VizEvent, 'seq' | 'atMs'>): VizEvent {
@@ -137,7 +140,7 @@ export function diffStates(prev: VizState | null, next: VizState, nowMs: number)
         agentId: task.agentId,
         targetId: null,
         taskId: task.id,
-        text: `task done: ${task.title}`,
+        text: `task done: ${shorten(task.title, 88)}`,
       }));
     } else if (!wasFailed && failed(task.status)) {
       events.push(makeEvent(nowMs, {
@@ -147,7 +150,7 @@ export function diffStates(prev: VizState | null, next: VizState, nowMs: number)
         agentId: task.agentId,
         targetId: null,
         taskId: task.id,
-        text: `task failed: ${task.title}`,
+        text: `task failed: ${shorten(task.title, 88)}`,
       }));
     }
   }
@@ -163,7 +166,7 @@ export function diffStates(prev: VizState | null, next: VizState, nowMs: number)
       agentId: message.fromId,
       targetId: message.toId,
       messageId: message.id,
-      text: message.subject || message.preview.slice(0, 96),
+      text: shorten(message.subject || message.preview, 96),
     }));
     if (message.type === 'worker_done') {
       events.push(makeEvent(nowMs, {
@@ -173,7 +176,7 @@ export function diffStates(prev: VizState | null, next: VizState, nowMs: number)
         agentId: message.fromId,
         targetId: message.toId,
         messageId: message.id,
-        text: `report: ${message.subject}`,
+        text: `report: ${shorten(message.subject, 88)}`,
       }));
     }
   }
@@ -237,7 +240,7 @@ export function diffStates(prev: VizState | null, next: VizState, nowMs: number)
         agentId: branch.agentIds[0] ?? null,
         targetId: null,
         branchId: branch.id,
-        text: `${branch.name}: ${branch.lastCommit.subject}`,
+        text: `${shorten(branch.name, 32)}: ${shorten(branch.lastCommit.subject, 64)}`,
       }));
     }
   }

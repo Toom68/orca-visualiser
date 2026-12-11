@@ -36,6 +36,7 @@ describe('redact', () => {
     const secret = 'ab12cd34ef56gh78ij90kl12mn34op48qrstuvxy12';
     expect(secret.length).toBeGreaterThanOrEqual(40);
     expect(redact(secret)).toBe('[redacted]');
+    expect(redact(`${secret}==`)).toBe('[redacted]');
   });
 
   it('leaves paths, UUIDs, Orca ids, branch names, short hashes and prose intact', () => {
@@ -50,6 +51,8 @@ describe('redact', () => {
       'msg_4636e972f695',
       'feature/orca-visualiser-collector',
       'bugfix/windows-terminal-layout-2',
+      'feature-long-running-collector-task-2026',
+      `/tmp/${'z1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8z9y0'}/file.txt`,
       '8af65e3',
       'normal prose with spaces and punctuation, version 1.2.3',
     ];

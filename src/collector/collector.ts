@@ -61,6 +61,7 @@ interface Poller {
   currentIntervalMs: number;
   failures: number;
   running: boolean;
+  runningPromise: Promise<void> | null;
   immediate: boolean;
   run: () => Promise<void>;
 }
@@ -118,7 +119,10 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
   let lastSnapshotAtMs: number | null = null;
   let pendingSnapshot: VizState | null = null;
   let snapshotTimer: unknown = null;
-  let pinResetPending = false;
+  let pinResetActive = false;
+  let pinResetNoticePending = false;
+  let pinResetFinalizeNext = false;
+  let pinGeneration = 0;
   let workerRunRotation = 0;
   let usageCursor: number | null = null;
   let runsLoaded = false;
@@ -445,7 +449,7 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
       return;
     }
     const now = clock.now();
-    const resettingBaseline = pinResetPending;
+    const resettingBaseline = pinResetActive || pinResetFinalizeNext;
     const baseline = resettingBaseline ? null : state;
     const next = buildState(makeRaw(), baseline, now, {
       mode: options.mode,
@@ -455,7 +459,9 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
     });
 
     let newEvents = diffStates(baseline, next, now);
-    if (resettingBaseline) {
+    if (pinResetActive) {
+      newEvents = [];
+    } else if (pinResetFinalizeNext && pinResetNoticePending) {
       const workers = next.agents.filter((node) => node.role === 'worker').length;
       const text = next.run ? `watching ${next.run.id}: ${workers} worker${workers === 1 ? '' : 's'}` : 'watching: no active run';
       newEvents = newEvents.slice(0, 1).map((event) => ({
@@ -463,7 +469,11 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
         id: `watching:${next.run?.id ?? 'none'}:${now}`,
         text,
       }));
-      pinResetPending = false;
+      pinResetNoticePending = false;
+      pinResetFinalizeNext = false;
+    } else if (pinResetFinalizeNext) {
+      newEvents = [];
+      pinResetFinalizeNext = false;
     }
 
     const changed = !state || comparableState(state) !== comparableState(next);
@@ -511,32 +521,45 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
     }, delayMs);
   }
 
-  async function executePoller(poller: Poller): Promise<void> {
-    if (stopped || poller.running) {
-      return;
+  function executePoller(poller: Poller): Promise<void> {
+    if (stopped) {
+      return Promise.resolve();
     }
-    poller.running = true;
-    const startMs = clock.now();
-    let failed = false;
-    try {
-      await poller.run();
-      poller.failures = 0;
-      const latencyMs = clock.now() - startMs;
-      if (poller.key === 'memory') {
-        poller.currentIntervalMs = latencyMs > 1500 ? Math.min(15_000, poller.currentIntervalMs * 2) : poller.baseIntervalMs;
-      }
-      markSuccess(poller, latencyMs);
-    } catch (error) {
-      failed = true;
-      poller.failures += 1;
-      markFailure(poller, clock.now() - startMs, error);
-    } finally {
-      poller.running = false;
-      if (!stopped) {
-        schedulePoller(poller, failed ? retryDelay(poller) : poller.currentIntervalMs);
-      }
-      rebuildAndEmit();
+    if (poller.runningPromise) {
+      return poller.runningPromise;
     }
+
+    let promise: Promise<void> = Promise.resolve();
+    promise = (async () => {
+      poller.running = true;
+      const startMs = clock.now();
+      let failed = false;
+      try {
+        await poller.run();
+        poller.failures = 0;
+        const latencyMs = clock.now() - startMs;
+        if (poller.key === 'memory') {
+          poller.currentIntervalMs = latencyMs > 1500 ? Math.min(15_000, poller.currentIntervalMs * 2) : poller.baseIntervalMs;
+        }
+        markSuccess(poller, latencyMs);
+      } catch (error) {
+        failed = true;
+        poller.failures += 1;
+        markFailure(poller, clock.now() - startMs, error);
+      } finally {
+        poller.running = false;
+        if (poller.runningPromise === promise) {
+          poller.runningPromise = null;
+        }
+        if (!stopped) {
+          const elapsedMs = clock.now() - startMs;
+          schedulePoller(poller, failed ? retryDelay(poller) : Math.max(0, poller.currentIntervalMs - elapsedMs));
+        }
+        rebuildAndEmit();
+      }
+    })();
+    poller.runningPromise = promise;
+    return promise;
   }
 
   function addPoller(key: string, statusSource: SourceName, intervalMs: number, immediate: boolean, run: () => Promise<void>): void {
@@ -547,6 +570,7 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
       currentIntervalMs: intervalMs,
       failures: 0,
       running: false,
+      runningPromise: null,
       immediate,
       run,
     });
@@ -592,14 +616,21 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
     },
     setPinnedRun(runId: string | null): void {
       pinnedRunId = runId;
-      pinResetPending = true;
+      pinGeneration += 1;
+      const generation = pinGeneration;
+      pinResetActive = true;
+      pinResetNoticePending = true;
+      pinResetFinalizeNext = false;
       rebuildAndEmit();
-      for (const key of ['workers', 'tasks', 'inbox']) {
-        const poller = pollers.find((item) => item.key === key);
-        if (poller && !poller.running) {
-          void executePoller(poller);
+      const refreshes = ['workers', 'tasks', 'inbox'].map((key) => pollers.find((item) => item.key === key)).filter((poller): poller is Poller => Boolean(poller)).map((poller) => executePoller(poller));
+      void Promise.all(refreshes).then(() => {
+        if (stopped || generation !== pinGeneration) {
+          return;
         }
-      }
+        pinResetActive = false;
+        pinResetFinalizeNext = true;
+        rebuildAndEmit();
+      });
     },
   };
 }
