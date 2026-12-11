@@ -100,7 +100,7 @@ function Controls(props: ControlsProps) {
       <GlassTabs<DataMode> aria-label="Data mode" size="lg" value={mode} onValueChange={onModeChange} options={modes} highlightClassName="bg-[#2b5d86]" />
       <GlassSelect
         label={<span className="sr-only">Run</span>}
-        className={`${compact ? 'w-40' : 'w-64'} [&>:first-child]:sr-only`}
+        className={`${compact ? 'w-40' : 'w-72'} [&>:first-child]:sr-only [&_[data-slot=select-value]]:min-w-0 [&_[data-slot=select-value]]:truncate`}
         value={pinnedRunId ?? AUTO}
         onValueChange={(v) => onRunChange(v === null || v === AUTO ? null : v)}
         options={runOptions}

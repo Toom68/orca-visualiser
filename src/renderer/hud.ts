@@ -154,6 +154,7 @@ export class Hud {
     const others = state.agents.filter((a) => a.role === 'agent').length;
     r.wheelSub.textContent = state.run ? `${workers} workers · ${state.branches.length} branches${others ? ` · ${others} other` : ''}` : 'no run';
 
+    r.runTitle.textContent = state.run?.objective ?? 'Waiting for an Orca run';
     this.renderVerdict(state, now);
     this.renderTasks(state);
     this.renderHealth(state.sources, now);

@@ -1,4 +1,4 @@
-import { mountControls, type RecordChoice } from './controls';
+import { mountControls, notifyUpdate, type RecordChoice } from './controls';
 import { createRenderer, parseRecord, type Renderer } from './renderer';
 import { createSource } from './sources';
 import type { DataMode, StreamMessage, VizSource } from './shared/contract';
@@ -14,6 +14,8 @@ export function startApp(root: HTMLElement, initialMode: DataMode): App {
   let pinned: string | null = null;
   let source: VizSource | null = null;
   let generation = 0;
+
+  if (import.meta.env.DEV) (window as unknown as { __ovNotifyUpdate: typeof notifyUpdate }).__ovNotifyUpdate = notifyUpdate;
 
   const renderer: Renderer = createRenderer(root, { record, fps: params.get('fps') === '1' });
 

@@ -1139,7 +1139,7 @@ export class Wheel {
     }
 
     // Glyph: a dorsal fin cutting a ring of water.
-    const gy = cy - R * 0.38;
+    const gy = cy - R * 0.46;
     const gk = R * 0.34;
     ctx.save();
     ctx.translate(cx, gy);
@@ -1183,7 +1183,7 @@ export class Wheel {
       hl.epoch = this.epoch;
     }
     const { cx, cy } = this;
-    let y = cy - R * 0.02;
+    let y = cy - R * 0.1;
     ctx.globalAlpha = appear;
     const a = hl.a;
     if (a) {
@@ -1432,8 +1432,8 @@ export class Wheel {
 
   private ensureNodeLabel(v: NodeView): void {
     if (v.label.epoch === this.epoch) return;
-    const fsM = clamp(Math.round(this.R * 0.047), 10, 17);
-    const fsT = Math.max(9, Math.round(fsM * 0.86));
+    const fsM = clamp(Math.round(this.R * 0.047), 11, 17);
+    const fsT = Math.max(10, Math.round(fsM * 0.86));
     const spacing = (TAU * this.rw) / Math.max(1, this.workerOrder.length);
     const lw = clamp(spacing * 1.3, 100, 150);
     if (v.kind === 'agent') {
@@ -1457,7 +1457,7 @@ export class Wheel {
 
   private ensureBranchLabel(b: BranchView): void {
     if (b.label.epoch === this.epoch) return;
-    const fs = clamp(Math.round(this.R * 0.04), 9, 15);
+    const fs = clamp(Math.round(this.R * 0.04), 10, 15);
     const name = truncate(b.data.name, 22);
     b.label.a = this.sprites.text(name, { font: mono(500, fs), color: '#cfe3f5', halo: true });
     b.label.b = b.data.linesAdded !== null ? this.sprites.text(`+${formatLines(b.data.linesAdded)}`, { font: mono(600, fs), color: ADDED_HEX, halo: true }) : null;

@@ -40,9 +40,9 @@ export const TAG_HEX: Record<FeedTag, string> = {
   DONE: '#4ee38a',
   FAIL: '#ff4d6d',
   STALL: '#ff7a1a',
-  COMMIT: '#d68cff',
-  STATE: '#8aa0b8',
-  TOOL: '#6f7f95',
+  COMMIT: '#ff86c8',
+  STATE: '#9db1c7',
+  TOOL: '#8da0b6',
 };
 
 export const MARKER_HEX: Record<MarkerKind, string> = {

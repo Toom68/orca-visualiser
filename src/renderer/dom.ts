@@ -2,6 +2,7 @@ export interface StageRefs {
   stage: HTMLElement;
   topbar: HTMLElement;
   controlsHost: HTMLElement;
+  runTitle: HTMLElement;
   badge: HTMLElement;
   badgeText: HTMLElement;
   health: HTMLElement;
@@ -56,6 +57,7 @@ export function buildStage(root: HTMLElement): StageRefs {
     </div>
     <div class="mode-badge" data-kind="none" role="status"><span class="mode-dot"></span><span class="mode-text">CONNECTING</span></div>
     <div class="health" aria-live="polite"></div>
+    <div class="run-title" aria-live="polite"></div>
     <div class="controls-host"></div>
     <div class="topstats">
       <div class="ts"><span class="ts-v" data-ts="running">n/a</span><span class="ts-l">agents running</span></div>
@@ -65,7 +67,7 @@ export function buildStage(root: HTMLElement): StageRefs {
   </header>
 
   <div class="arena-frame"></div>
-  <div class="wheel-wrap"><canvas class="wheel-canvas" aria-label="Agent wheel: coordinator in the centre, workers on the inner ring, branches on the outer ring"></canvas></div>
+  <div class="wheel-wrap"><canvas class="wheel-canvas" role="img" aria-label="Agent wheel: coordinator in the centre, workers on the inner ring, branches on the outer ring"></canvas></div>
 
   <section class="col-left" aria-label="Run counters">
     <h2 class="cap">Run wheel <span class="cap-sub" data-wheel-sub></span></h2>
@@ -92,13 +94,13 @@ export function buildStage(root: HTMLElement): StageRefs {
 
   <section class="panel chart" aria-label="RAM over time">
     <div class="panel-head">
-      <h2 class="cap">RAM <span class="cap-sub">used, candles per time bucket</span></h2>
+      <h2 class="cap">RAM used</h2>
+      <div class="chart-val"><span class="chart-v">n/a</span><span class="chart-sub"></span></div>
       <div class="legend" aria-hidden="true">
         <span class="lg lg-start">start</span><span class="lg lg-done">done</span><span class="lg lg-fail">fail</span><span class="lg lg-stall">stall</span>
       </div>
-      <div class="chart-val"><span class="chart-v">n/a</span><span class="chart-sub"></span></div>
     </div>
-    <div class="chart-body"><canvas class="chart-canvas"></canvas></div>
+    <div class="chart-body"><canvas class="chart-canvas" role="img" aria-label="RAM used over time as candles, with start, done, fail and stall markers"></canvas></div>
   </section>
 
   <section class="panel feed" aria-label="Event feed">
@@ -128,6 +130,7 @@ export function buildStage(root: HTMLElement): StageRefs {
     stage: q('.stage'),
     topbar: q('.topbar'),
     controlsHost: q('.controls-host'),
+    runTitle: q('.run-title'),
     badge: q('.mode-badge'),
     badgeText: q('.mode-text'),
     health: q('.health'),

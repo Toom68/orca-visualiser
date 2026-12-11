@@ -49,7 +49,8 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
   const refs: StageRefs = buildStage(root);
   const html = document.documentElement;
   const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const reduced = (): boolean => reducedQuery.matches;
+  const forceReduced = new URLSearchParams(window.location.search).get('motion') === 'reduced';
+  const reduced = (): boolean => forceReduced || reducedQuery.matches;
 
   const sprites = new SpriteCache();
   const wheel = new Wheel(refs.canvas, sprites, { reducedMotion: reduced() });

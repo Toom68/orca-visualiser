@@ -34,8 +34,11 @@ export class Feed {
 
   /** Recompute how many rows fit. Call on layout changes. */
   measure(): void {
-    const fs = parseFloat(getComputedStyle(this.list).fontSize) || 16;
-    const rowH = fs * 2.95;
+    const probe = this.row({ id: 'probe', seq: 0, atMs: 0, type: 'state_changed', tag: 'STATE', agentId: null, targetId: null, text: 'probe' });
+    probe.style.visibility = 'hidden';
+    this.list.append(probe);
+    const rowH = probe.offsetHeight || 40;
+    probe.remove();
     const next = Math.max(3, Math.ceil(this.clip.clientHeight / Math.max(1, rowH)) + 1);
     if (next !== this.capacity) {
       this.capacity = next;
