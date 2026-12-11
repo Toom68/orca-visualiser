@@ -1,4 +1,7 @@
 import type { DataMode, SourceName, VizSource } from './shared/contract';
+import { createCollector } from './collector/collector';
+import { createTauriBridge } from './collector/bridge-tauri';
+import { createDemoSource } from './demo/demo-source';
 import { createStressSource } from './demo/stress-source';
 
 const SOURCE_NAMES: SourceName[] = ['agents', 'runs', 'workers', 'tasks', 'inbox', 'memory', 'git', 'devin'];
@@ -17,11 +20,24 @@ function stressOptions(): Parameters<typeof createStressSource>[0] {
   };
 }
 
+function inTauri(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
 /**
- * Builds the data source for a mode. The integrator wires `live` and `demo` to the
- * collector and the demo source; until then every mode returns the stress source, so
- * the mode badge (which reads the source's own `mode`) honestly says STRESS.
+ * Builds the data source for a mode. All three modes run the same collector pipeline
+ * (normalize, stall detection, diff, events); only the bridge differs:
+ * - live: real Orca/devin/git data through the Rust bridge (Tauri only).
+ * - demo: scripted fixture-derived bridge, labelled DEMO by its own mode.
+ * - stress: synthetic in-page source, labelled STRESS.
+ * Outside Tauri there is no live bridge, so `live` honestly degrades to demo.
  */
-export function createSource(_mode: DataMode): VizSource {
-  return createStressSource(stressOptions());
+export function createSource(mode: DataMode): VizSource {
+  if (mode === 'stress') {
+    return createStressSource(stressOptions());
+  }
+  if (mode === 'live' && inTauri()) {
+    return createCollector({ bridge: createTauriBridge(), mode: 'live' });
+  }
+  return createDemoSource();
 }

@@ -520,6 +520,9 @@ mod tests {
 
     #[test]
     fn allowlist_is_locked_to_read_only_orca_commands() {
+        // The exact-equality assertion below fully locks the allowlist: any added
+        // verb fails this test. Notably absent are inbox-checking verbs that mark
+        // mail handled, and every mutating orchestration subcommand.
         assert_eq!(
             orca_command_words(),
             vec![
@@ -532,9 +535,6 @@ mod tests {
                 vec!["diagnostics", "memory"],
             ]
         );
-        assert!(!orca_command_words()
-            .iter()
-            .any(|words| words == &vec!["orchestration", "check"]));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { mountControls, notifyUpdate, type RecordChoice } from './controls';
 import { createRenderer, parseRecord, type Renderer } from './renderer';
 import { createSource } from './sources';
+import { initUpdater } from './updater';
 import type { DataMode, StreamMessage, VizSource } from './shared/contract';
 
 export interface App {
@@ -84,10 +85,13 @@ export function startApp(root: HTMLElement, initialMode: DataMode): App {
 
   begin();
 
+  const disposeUpdater = initUpdater((update) => notifyUpdate(update));
+
   return {
     destroy() {
       generation += 1;
       window.removeEventListener('keydown', onKey);
+      disposeUpdater();
       source?.stop();
       controls.unmount();
       renderer.destroy();
