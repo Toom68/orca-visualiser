@@ -4,6 +4,8 @@ import { agentName, formatClock } from './format';
 const BUFFER = 80;
 const MAX_ANIMATED_PER_BATCH = 8;
 const EASE_OUT = 'cubic-bezier(0.16, 1, 0.3, 1)';
+// `?still=1` skips cosmetic entry effects for deterministic capture/QA frames.
+const STILL = typeof location !== 'undefined' && new URLSearchParams(location.search).has('still');
 
 /** `$ tail -f orca.log`: newest on top, DOM capped to the visible lines. */
 export class Feed {
@@ -78,20 +80,37 @@ export class Feed {
     const animated = rows.slice(0, MAX_ANIMATED_PER_BATCH);
     const first = this.list.firstElementChild as HTMLElement | null;
     if (!first) return;
+    // Entry effects are cosmetic: when the compositor is throttled (occluded window,
+    // background tab) WAAPI playback can freeze at time zero, so never leave visibility
+    // depending on it — force every animation to its end state once it should be done.
+    const settle = (a: Animation, ms: number): void => {
+      setTimeout(() => {
+        try {
+          a.finish();
+        } catch {
+          /* already finished or cancelled */
+        }
+      }, ms + 120);
+    };
+    if (STILL) return;
     if (this.reduced()) {
-      for (const row of animated) row.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
+      for (const row of animated) settle(row.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' }), 200);
       return;
     }
     // The list jumps down by the height of the new rows; slide it there instead. Additive
     // animations keep overlapping bursts smooth.
     const shift = Math.min(animated.length, this.capacity) * first.offsetHeight;
-    this.list.animate([{ transform: `translateY(${-shift}px)` }, { transform: 'translateY(0)' }], { duration: 520, easing: EASE_OUT, composite: 'add' });
+    settle(this.list.animate([{ transform: `translateY(${-shift}px)` }, { transform: 'translateY(0)' }], { duration: 520, easing: EASE_OUT, composite: 'add' }), 520);
     for (const row of animated) {
-      row.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 420, easing: 'ease-out' });
+      settle(row.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 420, easing: 'ease-out' }), 420);
       const hot = getComputedStyle(row).getPropertyValue('--c');
-      row.animate(
-        [{ backgroundColor: `color-mix(in srgb, ${hot} ${row.dataset.tag === 'STALL' ? 45 : 22}%, transparent)` }, { backgroundColor: 'transparent' }],
-        { duration: row.dataset.tag === 'STALL' ? 3200 : 1100, easing: 'ease-out' },
+      const glowMs = row.dataset.tag === 'STALL' ? 3200 : 1100;
+      settle(
+        row.animate(
+          [{ backgroundColor: `color-mix(in srgb, ${hot} ${row.dataset.tag === 'STALL' ? 45 : 22}%, transparent)` }, { backgroundColor: 'transparent' }],
+          { duration: glowMs, easing: 'ease-out' },
+        ),
+        glowMs,
       );
     }
   }

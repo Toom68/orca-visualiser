@@ -279,7 +279,9 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
   };
 
   const assignTask = (w: Worker, now: number): void => {
-    const title = pick(TASKS);
+    const inUse = new Set(tasks.filter((t) => t.status === 'running' || t.status === 'pending').map((t) => t.title));
+    const free = TASKS.filter((t) => !inUse.has(t));
+    const title = pick(free.length ? free : TASKS);
     w.node.currentTaskTitle = title;
     w.node.title = title;
     w.node.taskIds = [w.taskId];

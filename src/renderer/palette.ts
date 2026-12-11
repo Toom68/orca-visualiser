@@ -34,7 +34,7 @@ export const HUB_HEX = '#e8f6ff';
 
 export const TAG_HEX: Record<FeedTag, string> = {
   START: '#34d6ff',
-  SEND: '#7aa7ff',
+  SEND: '#8fb6ff',
   ASK: '#ffd23f',
   REPLY: '#38e0c0',
   DONE: '#4ee38a',
@@ -55,7 +55,7 @@ export const MARKER_HEX: Record<MarkerKind, string> = {
 export const TOOL_HEX: Record<keyof ToolCounts, string> = {
   edit: '#4ee38a',
   exec: '#ffb347',
-  search: '#7aa7ff',
+  search: '#8fb6ff',
   other: '#b8c4d4',
 };
 
