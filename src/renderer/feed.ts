@@ -107,7 +107,7 @@ export class Feed {
       const glowMs = row.dataset.tag === 'STALL' ? 3200 : 1100;
       settle(
         row.animate(
-          [{ backgroundColor: `color-mix(in srgb, ${hot} ${row.dataset.tag === 'STALL' ? 45 : 22}%, transparent)` }, { backgroundColor: 'transparent' }],
+          [{ backgroundColor: `color-mix(in srgb, ${hot} ${row.dataset.tag === 'STALL' ? 45 : 15}%, transparent)` }, { backgroundColor: 'transparent' }],
           { duration: glowMs, easing: 'ease-out' },
         ),
         glowMs,

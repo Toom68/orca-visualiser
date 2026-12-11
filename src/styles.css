@@ -824,7 +824,7 @@ ul {
   --c: #9db1c7;
 }
 .row[data-tag="TOOL"] {
-  --c: #8da0b6;
+  --c: #a9bccd;
 }
 .row-top {
   display: flex;
@@ -843,7 +843,7 @@ ul {
   min-width: 3.7rem;
   padding: 0.16rem 0.4rem;
   border-radius: 0.3rem;
-  background: color-mix(in srgb, var(--c) 18%, transparent);
+  background: color-mix(in srgb, var(--c) 16%, var(--bg-2));
   color: var(--c);
   font-size: var(--fs-xs);
   font-weight: 700;

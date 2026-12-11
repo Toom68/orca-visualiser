@@ -42,7 +42,7 @@ export const TAG_HEX: Record<FeedTag, string> = {
   STALL: '#ff7a1a',
   COMMIT: '#ff86c8',
   STATE: '#9db1c7',
-  TOOL: '#8da0b6',
+  TOOL: '#a9bccd',
 };
 
 export const MARKER_HEX: Record<MarkerKind, string> = {
