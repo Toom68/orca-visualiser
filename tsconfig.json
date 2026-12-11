@@ -8,13 +8,14 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["vite/client"],
     "jsx": "react-jsx",
-    "baseUrl": ".",
     "paths": {
+      "@/components/liquid-glass/*": ["./src/controls/kit-types/*"],
       "@/*": ["./src/*"]
     },
     "skipLibCheck": true,
     "isolatedModules": true,
     "noEmit": true
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["src/components/liquid-glass"]
 }

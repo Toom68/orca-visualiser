@@ -1,0 +1,271 @@
+import type { SourceName, SourceStatus, TaskInfo, VizState } from '../shared/contract';
+import type { StageRefs } from './dom';
+import { easeOutCubic } from './ease';
+import { NA, agentName, formatAgo, formatGb, formatInt, modeBadge, taskPhase, truncate, type TaskPhase } from './format';
+import { OUTCOME_WORD } from './palette';
+
+const TWEEN_MS = 700;
+
+class Tween {
+  private from = 0;
+  private to: number | null = null;
+  private shown: number | null = null;
+  private start = 0;
+  private active = false;
+  private text = '';
+
+  constructor(
+    private el: HTMLElement,
+    private fmt: (v: number) => string,
+    private reduced: () => boolean,
+  ) {}
+
+  set(target: number | null, now: number): void {
+    if (target === null || !Number.isFinite(target)) {
+      this.to = null;
+      this.shown = null;
+      this.active = false;
+      this.write(NA, true);
+      return;
+    }
+    if (this.to === target && !this.active) return;
+    if (this.shown === null || this.reduced()) {
+      this.from = this.shown = this.to = target;
+      this.active = false;
+      this.write(this.fmt(target), false);
+      return;
+    }
+    this.from = this.shown;
+    this.to = target;
+    this.start = now;
+    this.active = true;
+  }
+
+  tick(now: number): void {
+    if (!this.active || this.to === null) return;
+    const k = Math.min(1, (now - this.start) / TWEEN_MS);
+    this.shown = this.from + (this.to - this.from) * easeOutCubic(k);
+    this.write(this.fmt(this.shown), false);
+    if (k >= 1) {
+      this.shown = this.to;
+      this.active = false;
+    }
+  }
+
+  private write(text: string, na: boolean): void {
+    if (text !== this.text) {
+      this.text = text;
+      this.el.textContent = text;
+    }
+    this.el.classList.toggle('na', na);
+  }
+}
+
+const SOURCE_GROUP: Record<SourceName, string> = {
+  agents: 'orca',
+  runs: 'orca',
+  workers: 'orca',
+  tasks: 'orca',
+  inbox: 'orca',
+  memory: 'orca',
+  git: 'git',
+  devin: 'devin',
+};
+
+export class Hud {
+  private tweens: Tween[] = [];
+  private tRunning: Tween;
+  private tOpen: Tween;
+  private tDone: Tween;
+  private tFailed: Tween;
+  private tMpm: Tween;
+  private tRam: Tween;
+  private tTopRunning: Tween;
+  private tTopRam: Tween;
+  private tTopSpend: Tween;
+  private tasksKey = '';
+  private verdictKey = '';
+  private healthKey = '';
+  private lastState: VizState | null = null;
+  private lastSnapshotAt = 0;
+  private reportAt: number | null = null;
+
+  constructor(
+    private refs: StageRefs,
+    private reduced: () => boolean,
+  ) {
+    const mk = (el: HTMLElement, fmt: (v: number) => string): Tween => {
+      const t = new Tween(el, fmt, reduced);
+      this.tweens.push(t);
+      return t;
+    };
+    const int = (v: number): string => `${Math.round(v)}`;
+    this.tRunning = mk(refs.stats.running.value, int);
+    this.tOpen = mk(refs.stats.open.value, int);
+    this.tDone = mk(refs.stats.done.value, int);
+    this.tFailed = mk(refs.stats.failed.value, int);
+    this.tMpm = mk(refs.stats.mpm.value, int);
+    this.tRam = mk(refs.stats.ram.value, (v) => v.toFixed(1));
+    this.tTopRunning = mk(refs.topRunning, int);
+    this.tTopRam = mk(refs.topRam, (v) => `${v.toFixed(1)} GB`);
+    this.tTopSpend = mk(refs.topSpend, (v) => `$${v.toFixed(2)}`);
+  }
+
+  setMode(mode: VizState['mode'] | null): void {
+    const b = modeBadge(mode);
+    this.refs.badge.dataset.kind = b.kind;
+    this.refs.badgeText.textContent = b.text;
+  }
+
+  setState(state: VizState, now: number): void {
+    this.lastState = state;
+    this.lastSnapshotAt = now;
+    const { stats } = state;
+    const r = this.refs;
+
+    this.tRunning.set(stats.agentsRunning, now);
+    r.stats.running.sub.textContent = `of ${formatInt(stats.agentsTotal)} agents`;
+    this.tOpen.set(stats.openTasks, now);
+    r.stats.open.sub.textContent = state.tasks.length ? `${state.tasks.length} tasks in run` : '';
+    this.tDone.set(stats.completedTasks, now);
+    r.stats.done.sub.textContent = '';
+    this.tFailed.set(stats.failedTasks, now);
+    r.stats.failed.root.dataset.zero = stats.failedTasks === 0 ? '1' : '0';
+    this.tMpm.set(stats.messagesPerMinute, now);
+
+    const ram = stats.ram;
+    this.tRam.set(ram ? ram.totalBytes && ram.usedPercent !== null ? (ram.totalBytes - ram.freeBytes) / 1024 ** 3 : null : null, now);
+    r.stats.ram.sub.textContent = ram ? `GB used · ${formatGb(ram.freeBytes)} free of ${formatGb(ram.totalBytes, 0)}` : '';
+    r.ramBar.style.transform = ram ? `scaleX(${Math.max(0, Math.min(1, ram.usedPercent / 100)).toFixed(3)})` : 'scaleX(0)';
+    r.ramBar.parentElement!.dataset.na = ram ? '0' : '1';
+
+    this.tTopRunning.set(stats.agentsRunning, now);
+    this.refs.topRunning.dataset.total = `${stats.agentsTotal}`;
+    this.tTopRam.set(ram ? (ram.totalBytes - ram.freeBytes) / 1024 ** 3 : null, now);
+    if (stats.spend) {
+      r.topSpendWrap.hidden = false;
+      this.tTopSpend.set(stats.spend.usd, now);
+      r.topSpendWrap.title = stats.spend.basis;
+    } else {
+      r.topSpendWrap.hidden = true;
+    }
+
+    const workers = state.agents.filter((a) => a.role === 'worker').length;
+    const others = state.agents.filter((a) => a.role === 'agent').length;
+    r.wheelSub.textContent = state.run ? `${workers} workers · ${state.branches.length} branches${others ? ` · ${others} other` : ''}` : 'no run';
+
+    this.renderVerdict(state, now);
+    this.renderTasks(state);
+    this.renderHealth(state.sources, now);
+  }
+
+  private renderVerdict(state: VizState, now: number): void {
+    const r = this.refs;
+    const rep = state.latestReport;
+    const who = rep ? agentName(state, rep.agentId) : '';
+    const key = rep ? `${rep.messageId}|${rep.outcome}|${rep.summary}|${who}` : 'none';
+    this.reportAt = rep?.atMs ?? null;
+    if (key !== this.verdictKey) {
+      this.verdictKey = key;
+      if (!rep) {
+        r.verdict.dataset.outcome = 'none';
+        r.verdictWord.textContent = NA;
+        r.verdictWho.textContent = '';
+        r.verdictSummary.textContent = 'No report has arrived yet.';
+      } else {
+        r.verdict.dataset.outcome = rep.outcome;
+        r.verdictWord.textContent = OUTCOME_WORD[rep.outcome];
+        r.verdictWho.textContent = who ? `from ${who}` : 'sender unknown';
+        r.verdictSummary.textContent = rep.summary || rep.subject || NA;
+        r.verdict.classList.remove('flip');
+        void r.verdict.offsetWidth;
+        r.verdict.classList.add('flip');
+      }
+    }
+    r.verdictAgo.textContent = rep ? formatAgo(rep.atMs, Date.now()) : '';
+    void now;
+  }
+
+  private renderTasks(state: VizState): void {
+    const order: Record<TaskPhase, number> = { active: 0, pending: 1, failed: 2, other: 3, done: 4 };
+    const tasks = state.tasks
+      .map((t, i) => ({ t, i, phase: taskPhase(t.status) }))
+      .sort((a, b) => order[a.phase] - order[b.phase] || a.i - b.i)
+      .slice(0, 40);
+    const key = tasks.map((x) => `${x.t.id}|${x.t.status}|${x.t.title}|${x.t.agentId ?? ''}`).join('\n') + `#${state.agents.length}`;
+    const open = state.tasks.filter((t) => ['active', 'pending'].includes(taskPhase(t.status))).length;
+    this.refs.taskHead.textContent = state.tasks.length ? `${open} open · ${state.tasks.length} total` : '';
+    if (key === this.tasksKey) return;
+    this.tasksKey = key;
+    const list = this.refs.taskList;
+    const frag = document.createDocumentFragment();
+    if (!tasks.length) {
+      const li = document.createElement('li');
+      li.className = 'task task-empty';
+      li.textContent = 'No tasks yet.';
+      frag.append(li);
+    }
+    for (const { t, phase } of tasks) frag.append(this.taskRow(t, phase, state));
+    list.replaceChildren(frag);
+  }
+
+  private taskRow(t: TaskInfo, phase: TaskPhase, state: VizState): HTMLElement {
+    const li = document.createElement('li');
+    li.className = 'task';
+    li.dataset.phase = phase;
+    const ic = document.createElement('span');
+    ic.className = 'task-ic';
+    ic.setAttribute('aria-hidden', 'true');
+    const title = document.createElement('span');
+    title.className = 'task-title';
+    title.textContent = t.title || t.id;
+    const status = document.createElement('span');
+    status.className = 'task-status';
+    status.textContent = t.status;
+    li.title = `${t.title}\n${t.status}${t.agentId ? ` · ${agentName(state, t.agentId)}` : ''}`;
+    li.append(ic, title, status);
+    return li;
+  }
+
+  private renderHealth(sources: VizState['sources'], now: number): void {
+    const bad = new Map<string, { err: string | null; since: number | null }>();
+    for (const name of Object.keys(sources) as SourceName[]) {
+      const s: SourceStatus = sources[name];
+      if (!s.ok) {
+        const g = SOURCE_GROUP[name];
+        if (!bad.has(g)) bad.set(g, { err: s.lastError, since: s.lastOkMs });
+      }
+    }
+    const key = [...bad].map(([g, v]) => `${g}:${v.err ?? ''}`).join('|');
+    if (key === this.healthKey) return;
+    this.healthKey = key;
+    const frag = document.createDocumentFragment();
+    for (const [g, v] of bad) {
+      const chip = document.createElement('span');
+      chip.className = 'chip';
+      const msg = v.err ? truncate(v.err, 28) : 'unreachable';
+      chip.textContent = `${g}: ${msg}`;
+      chip.title = `${g} source failing${v.since ? `, last ok ${formatAgo(v.since, Date.now())}` : ', never answered'}`;
+      frag.append(chip);
+    }
+    this.refs.health.replaceChildren(frag);
+    void now;
+  }
+
+  /** Called every animation frame. */
+  frame(now: number): void {
+    for (const t of this.tweens) t.tick(now);
+    const stale = this.lastSnapshotAt ? (now - this.lastSnapshotAt) / 1000 : 0;
+    const el = this.refs.stage;
+    const isStale = this.lastState !== null && stale > 8;
+    if ((el.dataset.stale === '1') !== isStale) el.dataset.stale = isStale ? '1' : '0';
+  }
+
+  refreshAgo(): void {
+    if (this.reportAt !== null) this.refs.verdictAgo.textContent = formatAgo(this.reportAt, Date.now());
+  }
+
+  isStale(): boolean {
+    return this.refs.stage.dataset.stale === '1';
+  }
+}
