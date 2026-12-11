@@ -227,6 +227,10 @@ class TestBridge implements Bridge {
     return this.tracked('devinUsageSince', () => this.usageRows.filter((row) => row.rowId > afterRowId).slice(0, limit));
   }
 
+  devinDialogueSince(): Promise<[]> {
+    return this.tracked('devinDialogueSince', () => []);
+  }
+
   devinDefaultModel(): Promise<string | null> {
     return this.tracked('devinDefaultModel', () => 'swe-2-1-max');
   }

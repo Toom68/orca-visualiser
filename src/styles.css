@@ -383,7 +383,6 @@ ol,ul { list-style: none; }
   place-items: center;
   height: 3.35rem;
   border: 1px solid color-mix(in srgb, var(--c) 52%, transparent);
-  border-left-width: 4px;
   border-radius: 2px;
   background: color-mix(in srgb, var(--c) 7%, var(--bg));
   color: var(--c);
@@ -777,7 +776,6 @@ ol,ul { list-style: none; }
   color: var(--dim);
   font-size: 11px;
   font-weight: 700;
-  text-transform: uppercase;
 }
 .setup-row-value {
   min-width: 0;
@@ -853,7 +851,6 @@ ol,ul { list-style: none; }
   margin: 0 0 10px;
   font-size: 11px;
   font-weight: 700;
-  text-transform: uppercase;
   color: var(--dim);
 }
 .setup-settings input {

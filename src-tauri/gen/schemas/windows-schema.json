@@ -183,6 +183,12 @@
           "markdownDescription": "Enables the devin_default_model command without any pre-configured scope."
         },
         {
+          "description": "Enables the devin_dialogue_since command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-devin-dialogue-since",
+          "markdownDescription": "Enables the devin_dialogue_since command without any pre-configured scope."
+        },
+        {
           "description": "Enables the devin_max_row_id command without any pre-configured scope.",
           "type": "string",
           "const": "allow-devin-max-row-id",
@@ -235,6 +241,12 @@
           "type": "string",
           "const": "deny-devin-default-model",
           "markdownDescription": "Denies the devin_default_model command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the devin_dialogue_since command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-devin-dialogue-since",
+          "markdownDescription": "Denies the devin_dialogue_since command without any pre-configured scope."
         },
         {
           "description": "Denies the devin_max_row_id command without any pre-configured scope.",

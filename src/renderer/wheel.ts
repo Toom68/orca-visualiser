@@ -1,4 +1,5 @@
-import type { AgentNode, AgentState, BranchNode, VizEvent, VizState } from '../shared/contract';
+import { PERSON_NODE_ID, type AgentNode, type AgentState, type BranchNode, type VizEvent, type VizState } from '../shared/contract';
+import { DotBatch } from './dither';
 import { TAU, angleDelta, clamp, damp, easeInOutCubic, easeOutBack, easeOutCubic, lerp } from './ease';
 import { mono, ui } from './fonts';
 import { ADDED_HEX, DIM_HEX, FAINT_HEX, PAPER_HEX, REMOVED_HEX, STALL_HEX, STATE_HEX, TOOL_HEX } from './palette';
@@ -32,6 +33,7 @@ interface NodeView {
   mix: number;
   flash: number;
   stall: number;
+  density: number;
   phase: number;
   x: number;
   y: number;
@@ -79,6 +81,7 @@ interface Pulse {
   color: string;
   curved: boolean;
   burst: boolean;
+  person: boolean;
 }
 
 interface Spark {
@@ -112,6 +115,67 @@ const PLATE_STALL = 'rgba(255,92,31,0.16)';
 const LINE = 'rgba(255,255,255,0.07)';
 const LINE_STRONG = 'rgba(255,255,255,0.14)';
 const FIN_PATH = 'M3 20 C 9 18, 14 10, 17.6 2.6 C 18.8 10, 22.4 16, 29 20 Z';
+
+
+const densityForState = (state: AgentState): number => {
+  switch (state) {
+    case 'working': return 0.96;
+    case 'waiting': return 0.58;
+    case 'idle': return 0.3;
+    case 'failed': return 0.2;
+    case 'done': return 0.045;
+    default: return 0.12;
+  }
+};
+
+const visibilityForState = (state: AgentState): number => {
+  switch (state) {
+    case 'working': return 1;
+    case 'waiting': return 0.72;
+    case 'idle': return 0.42;
+    case 'failed': return 0.34;
+    case 'done': return 0.15;
+    default: return 0.22;
+  }
+};
+
+const STATE_PATTERNS: Partial<Record<AgentState, readonly string[]>> = {
+  done: [
+    '....#',
+    '...##',
+    '#.##.',
+    '###..',
+    '.#...',
+  ],
+  failed: [
+    '#...#',
+    '.#.#.',
+    '..#..',
+    '.#.#.',
+    '#...#',
+  ],
+  waiting: [
+    '..#..',
+    '.###.',
+    '#####',
+    '.###.',
+    '..#..',
+  ],
+  idle: [
+    '.###.',
+    '#...#',
+    '#...#',
+    '#...#',
+    '.###.',
+  ],
+  unknown: [
+    '.###.',
+    '#...#',
+    '..##.',
+    '..#..',
+    '..#..',
+  ],
+};
 
 const stateRank = (n: AgentNode): number => (n.stall ? 0 : n.state === 'failed' ? 1 : n.state === 'working' ? 2 : n.state === 'waiting' ? 3 : n.state === 'idle' ? 4 : 5);
 
@@ -164,6 +228,11 @@ export class Wheel {
   private rs = 180;
   private nodeR = 20;
   private stats = { workers: 0, agents: 0, branches: 0 };
+  private personX = 0;
+  private personY = 0;
+  private personR = 8;
+  private personLabel: TextSprite | null = null;
+  private personLabelEpoch = 0;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -174,7 +243,7 @@ export class Wheel {
     this.sprites = sprites;
     this.reduced = opts.reducedMotion;
     for (let i = 0; i < MAX_PULSES; i++) {
-      this.pulses.push({ active: false, t0: 0, dur: 1000, fromId: '', toId: '', toBranch: false, color: '#fff', curved: false, burst: false });
+      this.pulses.push({ active: false, t0: 0, dur: 1000, fromId: '', toId: '', toBranch: false, color: '#fff', curved: false, burst: false, person: false });
     }
     for (let i = 0; i < MAX_SPARKS; i++) {
       this.sparks.push({ active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, max: 1, color: '#fff', size: 8 });
@@ -235,6 +304,23 @@ export class Wheel {
     this.rw = this.R * 0.6;
     this.rs = this.R * 0.8;
     this.recomputeNodeSize();
+    this.layoutPerson();
+  }
+
+  private layoutPerson(): void {
+    const free = Math.max(120, this.cssW - this.insetL - this.insetR);
+    const rightEdge = this.insetL + free;
+    const offset = Math.min(this.R * 1.34, Math.max(this.R * 1.08, free / 2 - 34));
+    let x = this.cx + offset;
+    let y = this.cy + this.R * 0.03;
+    const crowded = x - (this.cx + this.R * 1.18) < 18 || x + 28 > rightEdge;
+    if (crowded) {
+      x = rightEdge - 32;
+      y = this.cy - this.R * 0.86;
+    }
+    this.personR = clamp(this.R * 0.038, 6, 10);
+    this.personX = clamp(x, this.insetL + 24, Math.max(this.insetL + 24, rightEdge - 24));
+    this.personY = clamp(y, 32, this.cssH - 32);
   }
 
   private recomputeNodeSize(): void {
@@ -252,30 +338,36 @@ export class Wheel {
     const { cx, cy, R } = this;
     g.fillStyle = '#0e0f10';
     g.fillRect(0, 0, this.cssW, this.cssH);
-    g.lineWidth = 1;
-    for (const [f, a] of [
-      [this.rw / R, 0.08],
-      [this.rs / R, 0.055],
-      [1.0, 0.09],
-      [1.17, 0.045],
+
+    const rings = new DotBatch(this.bs);
+    for (const [f, spacing, size] of [
+      [this.rw / R, 5.4, 1.55],
+      [this.rs / R, 5.8, 1.35],
+      [1.0, 5.2, 1.7],
+      [1.17, 6.2, 1.25],
     ] as const) {
-      g.strokeStyle = `rgba(255,255,255,${a})`;
-      g.beginPath();
-      g.arc(cx, cy, R * f, 0, TAU);
-      g.stroke();
+      rings.arc(cx, cy, R * f, 0, TAU, { spacing, size, closed: true });
     }
-    g.strokeStyle = 'rgba(255,255,255,0.035)';
-    g.beginPath();
-    const ticks = 96;
-    for (let i = 0; i < ticks; i++) {
-      const a = (i / ticks) * TAU;
+    rings.arc(cx, cy, R + 7, 0, TAU, { spacing: 5.6, size: 1.55, closed: true });
+    g.fillStyle = PAPER_HEX;
+    g.globalAlpha = 0.13;
+    rings.fill(g);
+
+    const ticks = new DotBatch(this.bs);
+    const count = 96;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * TAU;
       const long = i % 8 === 0;
       const r0 = R * 1.13;
       const r1 = R * (long ? 1.18 : 1.155);
-      g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
-      g.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+      ticks.line(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0, cx + Math.cos(a) * r1, cy + Math.sin(a) * r1, {
+        spacing: 3,
+        size: long ? 1.35 : 1.05,
+      });
     }
-    g.stroke();
+    g.globalAlpha = 0.09;
+    ticks.fill(g);
+    g.globalAlpha = 1;
     this.bg = c;
   }
 
@@ -332,6 +424,7 @@ export class Wheel {
           mix: 1,
           flash: 0,
           stall: 0,
+          density: densityForState(data.state),
           phase: Math.random() * TAU,
           x: this.cx,
           y: this.cy,
@@ -456,6 +549,7 @@ export class Wheel {
       i++;
       switch (ev.type) {
         case 'message_sent':
+        case 'person_message':
           if (ev.agentId && ev.targetId) this.spawnPulse(ev.agentId, ev.targetId, MESSAGE_HEX, now + delay, false);
           break;
         case 'tool_call':
@@ -502,9 +596,24 @@ export class Wheel {
 
   private spawnPulse(fromId: string, toId: string, color: string, at: number, toBranch: boolean): void {
     const coordId = this.state?.coordinator?.id ?? null;
-    const hasFrom = fromId === coordId || this.workers.has(fromId) || this.satellites.has(fromId);
-    const hasTo = toBranch ? this.branches.has(toId) : toId === coordId || this.workers.has(toId) || this.satellites.has(toId);
+    const endpoint = (id: string): boolean => id === PERSON_NODE_ID || id === coordId || this.workers.has(id) || this.satellites.has(id);
+    const hasFrom = endpoint(fromId);
+    const hasTo = toBranch ? this.branches.has(toId) : endpoint(toId);
     if (!hasFrom || !hasTo) return;
+    const person = fromId === PERSON_NODE_ID || toId === PERSON_NODE_ID;
+
+    // Dense event bursts are represented faithfully as a train, but multiple
+    // near-simultaneous packets on one edge collapse into one cluster. This is
+    // the only lossy step and it is deliberately per-edge, short-windowed, and
+    // independent of event kind.
+    const coalesceMs = person ? 1400 : 550;
+    for (const active of this.pulses) {
+      if (!active.active || active.toBranch !== toBranch) continue;
+      const same = active.fromId === fromId && active.toId === toId;
+      const reverse = active.fromId === toId && active.toId === fromId;
+      if ((same || reverse) && Math.abs(active.t0 - at) < coalesceMs) return;
+    }
+
     let slot: Pulse | null = null;
     for (const p of this.pulses) {
       if (!p.active) {
@@ -515,13 +624,14 @@ export class Wheel {
     if (!slot) return;
     slot.active = true;
     slot.t0 = at;
-    slot.dur = this.reduced ? 700 : toBranch ? 900 : 1100;
+    slot.dur = this.reduced ? 700 : person ? 1250 : toBranch ? 900 : 1050;
     slot.fromId = fromId;
     slot.toId = toId;
     slot.toBranch = toBranch;
     slot.color = color;
-    slot.curved = !toBranch && fromId !== coordId && toId !== coordId;
+    slot.curved = !person && !toBranch && fromId !== coordId && toId !== coordId;
     slot.burst = false;
+    slot.person = person;
   }
 
   private spawnSparks(id: string, kind: keyof typeof TOOL_HEX): void {
@@ -561,11 +671,11 @@ export class Wheel {
     ctx.setTransform(this.bs, 0, 0, this.bs, 0, 0);
 
     this.update(dt, timeMs);
-    this.drawTrack(ctx);
     this.drawBranchArcs(ctx);
     this.drawLinks(ctx);
     this.drawSatellites(ctx);
     this.drawNodes(ctx);
+    this.drawPerson(ctx);
     this.drawHub(ctx, timeMs);
     this.placeLabels();
     this.drawPulses(ctx, timeMs);
@@ -594,7 +704,13 @@ export class Wheel {
         v.angle += angleDelta(v.angle, target) * (1 - Math.exp(-4.2 * dt));
         v.radius = damp(v.radius, ringR, 3.4, dt);
       }
-      if (v.mix < 1) v.mix = Math.min(1, v.mix + dt * 2.6);
+      if (this.reduced) {
+        v.mix = 1;
+        v.density = densityForState(v.to);
+      } else {
+        if (v.mix < 1) v.mix = Math.min(1, v.mix + dt * 4.4);
+        v.density = damp(v.density, densityForState(v.to), 4.5, dt);
+      }
       v.flash = Math.max(0, v.flash - dt * 1.7);
       v.stall = damp(v.stall, v.data.stall ? 1 : 0, 6, dt);
     };
@@ -653,19 +769,29 @@ export class Wheel {
 
   /* -------------------------------------------------------------- drawing */
 
-  private drawTrack(ctx: CanvasRenderingContext2D): void {
-    const { cx, cy, R } = this;
-    ctx.lineCap = 'butt';
-    ctx.strokeStyle = LINE;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(cx, cy, R + 7, 0, TAU);
-    ctx.stroke();
-  }
-
   private drawBranchArcs(ctx: CanvasRenderingContext2D): void {
     const { cx, cy, R } = this;
-    ctx.lineCap = 'butt';
+    const paperBatches = new Map<number, DotBatch>();
+    const tickBatches = new Map<string, DotBatch>();
+    const batchFor = (alpha: number): DotBatch => {
+      const key = Math.max(1, Math.round(alpha * 50));
+      let batch = paperBatches.get(key);
+      if (!batch) {
+        batch = new DotBatch(this.bs);
+        paperBatches.set(key, batch);
+      }
+      return batch;
+    };
+    const tickFor = (color: string, alpha: number): DotBatch => {
+      const key = `${color}|${Math.max(1, Math.round(alpha * 50))}`;
+      let batch = tickBatches.get(key);
+      if (!batch) {
+        batch = new DotBatch(this.bs);
+        tickBatches.set(key, batch);
+      }
+      return batch;
+    };
+
     for (const b of this.branches.values()) {
       const a = b.angle + this.rotB;
       b.screenAngle = a;
@@ -681,50 +807,42 @@ export class Wheel {
       const a0 = a - w / 2;
       const a1 = a + w / 2;
       const split = a0 + (a1 - a0) * fa;
-
-      ctx.globalAlpha = b.appear * (known ? 0.3 + b.flash * 0.42 : 0.2);
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = PAPER_HEX;
-      ctx.beginPath();
-      ctx.arc(cx, cy, R, a0, a1);
-      ctx.stroke();
+      batchFor(b.appear * (known ? 0.32 : 0.18)).arc(cx, cy, R, a0, a1, { spacing: 5.2, size: known ? 1.65 : 1.3 });
 
       if (known && total > 0) {
         const tickCount = (n: number, span: number): number => {
-          const byMagnitude = clamp(Math.ceil(Math.log10(n + 1) * 2), 1, 6);
+          const byMagnitude = clamp(Math.ceil(Math.log10(n + 1) * 2), 1, 5);
           const byRoom = Math.max(1, Math.floor(span / 0.026));
           return Math.min(byMagnitude, byRoom);
         };
-        const drawTicks = (n: number, color: string, from: number, to: number): void => {
+        const addTicks = (n: number, color: string, from: number, to: number): void => {
           const span = to - from;
           if (n <= 0 || span <= 0.012) return;
           const count = tickCount(n, span);
-          ctx.strokeStyle = color;
-          ctx.globalAlpha = b.appear * 0.78;
-          ctx.lineWidth = 1.2;
-          ctx.beginPath();
+          const batch = tickFor(color, b.appear * 0.62);
           for (let i = 0; i < count; i++) {
             const k = count === 1 ? 0.5 : i / (count - 1);
             const aa = from + span * (0.14 + 0.72 * k);
-            const r0 = R - 3.5;
-            const r1 = R + 3.5;
-            ctx.moveTo(cx + Math.cos(aa) * r0, cy + Math.sin(aa) * r0);
-            ctx.lineTo(cx + Math.cos(aa) * r1, cy + Math.sin(aa) * r1);
+            for (const rr of [R - 2.8, R + 2.8]) batch.dot(cx + Math.cos(aa) * rr, cy + Math.sin(aa) * rr, 1.45);
           }
-          ctx.stroke();
         };
-        drawTicks(add, ADDED_HEX, a0, split);
-        drawTicks(rem, REMOVED_HEX, split, a1);
+        addTicks(add, ADDED_HEX, a0, split);
+        addTicks(rem, REMOVED_HEX, split, a1);
       }
 
-      if (b.flash > 0.02) {
-        ctx.globalAlpha = b.appear * b.flash * 0.65;
-        ctx.lineWidth = 1.5;
-        ctx.strokeStyle = PAPER_HEX;
-        ctx.beginPath();
-        ctx.arc(cx, cy, R, a0, a1);
-        ctx.stroke();
-      }
+      if (b.flash > 0.02) batchFor(b.appear * b.flash * 0.72).arc(cx, cy, R, a0, a1, { spacing: 3.4, size: 2.0 });
+    }
+
+    ctx.fillStyle = PAPER_HEX;
+    for (const [alphaKey, batch] of paperBatches) {
+      ctx.globalAlpha = alphaKey / 50;
+      batch.fill(ctx);
+    }
+    for (const [key, batch] of tickBatches) {
+      const [color, alphaKey] = key.split('|');
+      ctx.fillStyle = color!;
+      ctx.globalAlpha = Number(alphaKey) / 50;
+      batch.fill(ctx);
     }
     ctx.globalAlpha = 1;
   }
@@ -732,9 +850,19 @@ export class Wheel {
   private drawLinks(ctx: CanvasRenderingContext2D): void {
     const cx = this.cx;
     const cy = this.cy;
-    ctx.lineCap = 'butt';
-    ctx.lineWidth = 1;
     const hubEdge = this.hubR + 6;
+    const batches = new Map<string, { batch: DotBatch; alpha: number }>();
+    const batchFor = (alpha: number, spacing: number, size: number): DotBatch => {
+      const alphaKey = Math.max(1, Math.round(alpha * 50));
+      const key = `${alphaKey}|${spacing}|${size}`;
+      let entry = batches.get(key);
+      if (!entry) {
+        entry = { batch: new DotBatch(this.bs), alpha: alphaKey / 50 };
+        batches.set(key, entry);
+      }
+      return entry.batch;
+    };
+
     for (const v of this.workers.values()) {
       this.place(v, this.rotW);
       if (v.alpha <= 0.02) continue;
@@ -747,18 +875,33 @@ export class Wheel {
       const y0 = cy + uy * hubEdge;
       const x1 = v.x - ux * (v.r + 3);
       const y1 = v.y - uy * (v.r + 3);
-      const speed = this.reduced ? 0 : v.to === 'working' ? 18 : 0;
-      ctx.setLineDash(v.to === 'done' ? [] : v.to === 'unknown' ? [1, 10] : [1.5, 7.5]);
-      ctx.lineDashOffset = (this.time / 1000) * speed + v.linkOffset;
-      const stateAlpha = v.to === 'working' ? 0.58 : v.to === 'waiting' ? 0.34 : v.to === 'failed' ? 0.32 : v.to === 'done' ? 0.2 : 0.24;
-      ctx.strokeStyle = PAPER_HEX;
-      ctx.globalAlpha = stateAlpha * v.alpha;
-      ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.lineTo(x1, y1);
-      ctx.stroke();
+      const stateAlpha = v.to === 'working' ? 0.66 : v.to === 'waiting' ? 0.38 : v.to === 'failed' ? 0.26 : v.to === 'done' ? 0.1 : 0.18;
+      const spacing = v.to === 'working' ? 5.2 : 7.2;
+      const size = v.to === 'working' ? 1.75 : 1.35;
+      batchFor(stateAlpha * v.alpha, spacing, size).line(x0, y0, x1, y1, { spacing, size });
     }
-    ctx.setLineDash([]);
+
+    ctx.fillStyle = PAPER_HEX;
+    for (const entry of batches.values()) {
+      ctx.globalAlpha = entry.alpha;
+      entry.batch.fill(ctx);
+    }
+
+    // The human endpoint is fixed outside the wheel and joined to the hub by the
+    // same dotted medium. Traffic over it is carried by packet clusters, not hue.
+    const dx = this.personX - cx;
+    const dy = this.personY - cy;
+    const d = Math.hypot(dx, dy) || 1;
+    const ux = dx / d;
+    const uy = dy / d;
+    const personLink = new DotBatch(this.bs);
+    personLink.line(cx + ux * hubEdge, cy + uy * hubEdge, this.personX - ux * (this.personR + 3), this.personY - uy * (this.personR + 3), {
+      spacing: 6.5,
+      size: 1.55,
+    });
+    ctx.fillStyle = PAPER_HEX;
+    ctx.globalAlpha = 0.32;
+    personLink.fill(ctx);
     ctx.globalAlpha = 1;
   }
 
@@ -766,158 +909,87 @@ export class Wheel {
     for (const v of this.satellites.values()) {
       this.place(v, this.rotS);
       if (v.alpha <= 0.02) continue;
-      ctx.globalAlpha = v.alpha * 0.78;
-      ctx.fillStyle = NODE_FILL;
-      ctx.beginPath();
-      ctx.arc(v.x, v.y, v.r, 0, TAU);
-      ctx.fill();
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = v.to === 'working' ? 'rgba(230,228,223,0.72)' : 'rgba(230,228,223,0.28)';
-      ctx.stroke();
-      ctx.fillStyle = v.to === 'working' ? 'rgba(230,228,223,0.68)' : 'rgba(230,228,223,0.24)';
-      ctx.beginPath();
-      ctx.arc(v.x, v.y, Math.max(1.2, v.r * 0.22), 0, TAU);
-      ctx.fill();
+      const sprite = this.sprites.halftoneDisc(v.r, v.density * 0.72, PAPER_HEX);
+      const vis = visibilityForState(v.to);
+      ctx.globalAlpha = v.alpha * Math.min(1, vis * 0.78 + v.flash * 0.22);
+      ctx.drawImage(sprite.canvas, v.x - sprite.w / 2, v.y - sprite.h / 2, sprite.w, sprite.h);
       this.drawStateMark(ctx, v.x, v.y, v.r, v.to, v.alpha);
     }
     ctx.globalAlpha = 1;
   }
 
   private drawNodes(ctx: CanvasRenderingContext2D): void {
-    const t = this.time / 1000;
+    const sec = this.time / 1000;
     for (const v of this.workers.values()) {
       if (v.alpha <= 0.02) continue;
       const { x, y, r } = v;
-      ctx.globalAlpha = v.alpha;
-      ctx.fillStyle = NODE_FILL;
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, TAU);
-      ctx.fill();
-      this.strokeStateRing(ctx, v, v.to, v.mix * v.alpha, t);
-      if (v.mix < 1) this.strokeStateRing(ctx, v, v.from, (1 - v.mix) * v.alpha, t);
+      const settle = easeOutCubic(v.mix);
+      const residueScale = v.to === 'done' ? lerp(1, 0.82, settle) : v.to === 'failed' ? lerp(1, 0.9, settle) : 1;
+      const drawR = r * residueScale;
+      const scanActive = !this.reduced && (v.to === 'working' || v.to === 'waiting') && drawR > 5;
+      const scanPhase = scanActive ? ((((this.time / 1000) / (v.to === 'working' ? 2.35 : 3.8)) + v.phase / TAU) % 1 + 1) % 1 : undefined;
+      const disc = this.sprites.halftoneDisc(drawR, v.density, PAPER_HEX);
+      const vis = visibilityForState(v.to);
+      ctx.globalAlpha = v.alpha * Math.min(1, vis + v.flash * 0.32);
+      ctx.drawImage(disc.canvas, x - disc.w / 2, y - disc.h / 2, disc.w, disc.h);
+      if (scanActive && scanPhase !== undefined) {
+        const scan = this.sprites.scanlineDisc(drawR, scanPhase, v.to === 'waiting');
+        ctx.globalAlpha = v.alpha * (v.to === 'working' ? 0.3 : 0.18);
+        ctx.drawImage(scan.canvas, x - scan.w / 2, y - scan.h / 2, scan.w, scan.h);
+      }
+
       if (v.monoEpoch !== this.epoch || !v.mono) {
-        v.mono = this.sprites.text(monogram(v.data), { font: ui(650, Math.round(Math.max(9, r * 0.78))), color: PAPER_HEX, align: 'center' });
+        v.mono = this.sprites.text(monogram(v.data), { font: ui(650, Math.round(Math.max(9, drawR * 0.78))), color: PAPER_HEX, plate: true, plateColor: '#0e0f10', align: 'center' });
         v.monoEpoch = this.epoch;
       }
-      const m = v.mono;
-      ctx.globalAlpha = v.alpha * (v.to === 'done' || v.to === 'idle' || v.to === 'unknown' ? 0.58 : 0.92);
-      ctx.drawImage(m.canvas, x - m.w / 2, y - m.h / 2, m.w, m.h);
-      this.drawStateMark(ctx, x, y, r, v.to, v.mix * v.alpha);
-      if (v.mix < 1) this.drawStateMark(ctx, x, y, r, v.from, (1 - v.mix) * v.alpha);
+      ctx.globalAlpha = v.alpha * Math.min(1, vis + v.flash * 0.3);
+      ctx.drawImage(v.mono.canvas, x - v.mono.w / 2, y - v.mono.h / 2, v.mono.w, v.mono.h);
+      this.drawStateMark(ctx, x, y, r, v.to, v.alpha);
     }
     ctx.globalAlpha = 1;
   }
 
-  private strokeStateRing(ctx: CanvasRenderingContext2D, v: NodeView, state: AgentState, alpha: number, t: number): void {
-    if (alpha <= 0.01) return;
-    const { x, y, r } = v;
-    ctx.globalAlpha = alpha;
-    ctx.strokeStyle = PAPER_HEX;
-    ctx.lineCap = 'butt';
-    switch (state) {
-      case 'working': {
-        ctx.lineWidth = 1;
-        ctx.globalAlpha = alpha * 0.32;
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, TAU);
-        ctx.stroke();
-        ctx.globalAlpha = alpha * 0.9;
-        ctx.lineWidth = 1.4;
-        const a = this.reduced ? -Math.PI / 2 : t * 2.2 + v.phase;
-        ctx.beginPath();
-        ctx.arc(x, y, r, a, a + (this.reduced ? TAU : 1.65));
-        ctx.stroke();
-        break;
-      }
-      case 'waiting': {
-        ctx.lineWidth = 1.2;
-        ctx.globalAlpha = alpha * 0.42;
-        ctx.setLineDash([r * 0.55, r * 0.36]);
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, TAU);
-        ctx.stroke();
-        break;
-      }
-      case 'done': {
-        ctx.lineWidth = 1;
-        ctx.globalAlpha = alpha * 0.24;
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, TAU);
-        ctx.stroke();
-        break;
-      }
-      case 'failed': {
-        ctx.lineWidth = 1.2;
-        ctx.globalAlpha = alpha * 0.36;
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, TAU);
-        ctx.stroke();
-        break;
-      }
-      case 'idle': {
-        ctx.lineWidth = 1;
-        ctx.globalAlpha = alpha * 0.22;
-        ctx.setLineDash([2.5, 4]);
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, TAU);
-        ctx.stroke();
-        break;
-      }
-      default: {
-        ctx.lineWidth = 1;
-        ctx.globalAlpha = alpha * 0.2;
-        ctx.setLineDash([1, 5]);
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, TAU);
-        ctx.stroke();
-      }
-    }
-    ctx.setLineDash([]);
-  }
-
   private drawStateMark(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, state: AgentState, alpha: number): void {
     if (alpha <= 0.01 || state === 'working') return;
-    const br = clamp(r * 0.2, 2.4, 4.8);
+    const pattern = STATE_PATTERNS[state];
+    if (!pattern) return;
+    const unit = clamp(r * 0.13, 1.45, 2.15);
+    const cols = pattern[0]?.length ?? 5;
+    const rows = pattern.length;
+    const width = (cols - 1) * unit;
+    const height = (rows - 1) * unit;
     const bx = x + r * 0.72;
     const by = y + r * 0.72;
-    ctx.globalAlpha = alpha;
+    ctx.globalAlpha = alpha * 0.88;
     ctx.fillStyle = '#0e0f10';
     ctx.beginPath();
-    ctx.arc(bx, by, br + 1.8, 0, TAU);
+    ctx.roundRect(bx - width / 2 - unit, by - height / 2 - unit, width + unit * 2, height + unit * 2, 2);
     ctx.fill();
-    ctx.strokeStyle = STATE_HEX[state];
-    ctx.fillStyle = STATE_HEX[state];
-    ctx.lineWidth = Math.max(1.1, br * 0.34);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    switch (state) {
-      case 'done':
-        ctx.arc(bx, by, br * 0.78, 0, TAU);
-        ctx.fill();
-        break;
-      case 'failed':
-        ctx.moveTo(bx - br * 0.72, by - br * 0.72);
-        ctx.lineTo(bx + br * 0.72, by + br * 0.72);
-        ctx.moveTo(bx + br * 0.72, by - br * 0.72);
-        ctx.lineTo(bx - br * 0.72, by + br * 0.72);
-        ctx.stroke();
-        break;
-      case 'waiting':
-        ctx.moveTo(bx, by - br);
-        ctx.lineTo(bx + br, by);
-        ctx.lineTo(bx, by + br);
-        ctx.lineTo(bx - br, by);
-        ctx.closePath();
-        ctx.fill();
-        break;
-      case 'idle':
-      case 'unknown':
-      default:
-        ctx.arc(bx, by, br * 0.58, 0, TAU);
-        ctx.stroke();
-        break;
+    const batch = new DotBatch(this.bs);
+    for (let yy = 0; yy < rows; yy++) {
+      const row = pattern[yy]!;
+      for (let xx = 0; xx < row.length; xx++) {
+        if (row[xx] !== '#') continue;
+        batch.dot(bx - width / 2 + xx * unit, by - height / 2 + yy * unit, unit * 0.72);
+      }
     }
+    ctx.fillStyle = STATE_HEX[state];
+    ctx.globalAlpha = alpha * (state === 'done' ? 0.55 : 0.86);
+    batch.fill(ctx);
+  }
+
+  private drawPerson(ctx: CanvasRenderingContext2D): void {
+    const disc = this.sprites.halftonePerson(this.personR, PAPER_HEX);
+    ctx.globalAlpha = 0.92;
+    ctx.drawImage(disc.canvas, this.personX - disc.w / 2, this.personY - disc.h / 2, disc.w, disc.h);
+    if (this.personLabelEpoch !== this.epoch || !this.personLabel) {
+      this.personLabel = this.sprites.text('you', { font: ui(550, 11), color: DIM_HEX, align: 'center' });
+      this.personLabelEpoch = this.epoch;
+    }
+    const label = this.personLabel;
+    ctx.globalAlpha = 0.78;
+    ctx.drawImage(label.canvas, this.personX - label.w / 2, this.personY + this.personR + 7, label.w, label.h);
+    ctx.globalAlpha = 1;
   }
 
   private drawHub(ctx: CanvasRenderingContext2D, t: number): void {
@@ -927,57 +999,30 @@ export class Wheel {
     const appear = easeOutCubic(this.hubAppear);
     const sec = t / 1000;
     const R = hubR * (0.84 + 0.16 * appear);
-    ctx.globalAlpha = appear;
 
-    // Flat disc with a crisp rim.
-    ctx.globalAlpha = appear;
-    ctx.fillStyle = HUB_FILL;
-    ctx.beginPath();
-    ctx.arc(cx, cy, R, 0, TAU);
-    ctx.fill();
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = idle ? LINE_STRONG : 'rgba(230,228,223,0.58)';
-    ctx.stroke();
-    ctx.strokeStyle = LINE;
-    ctx.beginPath();
-    ctx.arc(cx, cy, R - 6, 0, TAU);
-    ctx.stroke();
+    const plate = this.sprites.halftoneHub(R, PAPER_HEX);
+    ctx.globalAlpha = appear * (idle ? 0.38 : 0.74);
+    ctx.drawImage(plate.canvas, cx - plate.w / 2, cy - plate.h / 2, plate.w, plate.h);
 
-    // One quiet travelling hairline: the motion budget is spent on signs of life.
     if (!idle) {
+      const scan = new DotBatch(this.bs);
       const sa = this.reduced ? -Math.PI / 2 : sec * 0.55;
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = 'rgba(230,228,223,0.34)';
-      ctx.beginPath();
-      ctx.arc(cx, cy, R - 6, sa, sa + 0.62);
-      ctx.stroke();
+      scan.arc(cx, cy, R - 6, sa, sa + 0.68, { spacing: 3.4, size: 2.05 });
+      ctx.fillStyle = PAPER_HEX;
+      ctx.globalAlpha = appear * 0.58;
+      scan.fill(ctx);
     }
     if (this.hubFlash > 0.02) {
-      ctx.globalAlpha = appear * this.hubFlash * 0.7;
-      ctx.strokeStyle = PAPER_HEX;
-      ctx.beginPath();
-      ctx.arc(cx, cy, R + 2, 0, TAU);
-      ctx.stroke();
+      const flash = new DotBatch(this.bs);
+      flash.arc(cx, cy, R + 2, 0, TAU, { spacing: 3.5, size: 2.1, closed: true });
+      ctx.fillStyle = PAPER_HEX;
+      ctx.globalAlpha = appear * this.hubFlash * 0.76;
+      flash.fill(ctx);
     }
 
-    // Glyph: the product fin mark, small and flat so the hub stays typographic.
-    const gs = Math.max(0.55, R / 92);
-    const gw = 32 * gs;
-    const gy = cy - R * 0.52;
-    ctx.save();
-    ctx.translate(cx - gw / 2, gy);
-    ctx.scale(gs, gs);
-    ctx.fillStyle = idle ? 'rgba(230,228,223,0.28)' : 'rgba(230,228,223,0.86)';
-    ctx.fill(new Path2D(FIN_PATH));
-    ctx.strokeStyle = idle ? 'rgba(230,228,223,0.34)' : 'rgba(230,228,223,0.58)';
-    ctx.lineWidth = 1.3 / gs;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(1, 22.4);
-    ctx.quadraticCurveTo(8, 20, 16, 22.4);
-    ctx.quadraticCurveTo(24, 24.8, 31, 22.4);
-    ctx.stroke();
-    ctx.restore();
+    const fin = this.sprites.halftoneFin(Math.max(28, R * 0.34), PAPER_HEX);
+    ctx.globalAlpha = appear * (idle ? 0.34 : 0.86);
+    ctx.drawImage(fin.canvas, cx - fin.w / 2, cy - R * 0.55, fin.w, fin.h);
 
     this.drawHubText(ctx, R, idle, appear);
     ctx.globalAlpha = 1;
@@ -991,13 +1036,13 @@ export class Wheel {
       const run = this.state?.run ?? null;
       const coord = this.state?.coordinator ?? null;
       if (idle) {
-        hl.a = this.sprites.text('Waiting for an Orca run', { font: ui(550, fs), color: DIM_HEX, align: 'center', maxWidth: w, maxLines: 3 });
+        hl.a = this.sprites.text('Waiting for an Orca run', { font: ui(550, fs), color: DIM_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: w, maxLines: 3 });
         hl.b = null;
         hl.c = null;
       } else {
-        hl.a = this.sprites.text(run?.objective ?? coord?.title ?? 'Coordinator', { font: ui(600, fs), color: PAPER_HEX, align: 'center', maxWidth: w, maxLines: 2 });
-        hl.b = coord?.model ? this.sprites.text(coord.model, { font: ui(500, Math.max(8, Math.round(fs * 0.7))), color: DIM_HEX, align: 'center', maxWidth: w }) : null;
-        hl.c = run ? this.sprites.text(run.id, { font: mono(500, Math.max(8, Math.round(fs * 0.62))), color: FAINT_HEX, align: 'center', maxWidth: w }) : null;
+        hl.a = this.sprites.text(run?.objective ?? coord?.title ?? 'Coordinator', { font: ui(600, fs), color: PAPER_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: w, maxLines: 2 });
+        hl.b = coord?.model ? this.sprites.text(coord.model, { font: ui(500, Math.max(8, Math.round(fs * 0.7))), color: DIM_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: w }) : null;
+        hl.c = run ? this.sprites.text(run.id, { font: mono(500, Math.max(8, Math.round(fs * 0.62))), color: FAINT_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: w }) : null;
       }
       hl.epoch = this.epoch;
     }
@@ -1021,6 +1066,11 @@ export class Wheel {
   }
 
   private nodePoint(id: string, out: { x: number; y: number }): number {
+    if (id === PERSON_NODE_ID) {
+      out.x = this.personX;
+      out.y = this.personY;
+      return this.personR + 3;
+    }
     const c = this.state?.coordinator;
     if (c && id === c.id) {
       out.x = this.cx;
@@ -1034,6 +1084,26 @@ export class Wheel {
       return w.r + 3;
     }
     return -1;
+  }
+
+  private packetCluster(batch: DotBatch, x: number, y: number, scale: number): void {
+    const spacing = 2.25 * scale;
+    const size = 1.65 * Math.sqrt(scale);
+    for (let yy = -1; yy <= 1; yy++) {
+      for (let xx = -1; xx <= 1; xx++) {
+        batch.dot(x + xx * spacing, y + yy * spacing, size);
+      }
+    }
+  }
+
+  private dottedPath(batch: DotBatch, sx: number, sy: number, qx: number, qy: number, ex: number, ey: number, curved: boolean, spacing: number, size: number): void {
+    let length = Math.hypot(ex - sx, ey - sy);
+    if (curved) length *= 1.18;
+    const count = Math.max(2, Math.floor(length / spacing));
+    for (let i = 0; i <= count; i++) {
+      const pt = this.pathPoint(sx, sy, qx, qy, ex, ey, i / count, curved);
+      batch.dot(pt[0]!, pt[1]!, size);
+    }
   }
 
   private drawPulses(ctx: CanvasRenderingContext2D, now: number): void {
@@ -1081,52 +1151,49 @@ export class Wheel {
       const qy = p.curved ? my + (this.cy - my) * 0.55 : my;
 
       if (this.reduced) {
-        // No travelling: highlight the link and the receiver with a fade.
+        // Reduced motion keeps the event and direction legible as a static dotted
+        // path that fades, rather than moving anything across the wheel.
         const f = clamp(1 - k, 0, 1);
-        ctx.globalAlpha = f * 0.72;
-        ctx.strokeStyle = p.color;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        if (p.curved) ctx.quadraticCurveTo(qx, qy, ex, ey);
-        else ctx.lineTo(ex, ey);
-        ctx.stroke();
+        const batch = new DotBatch(this.bs);
+        this.dottedPath(batch, sx, sy, qx, qy, ex, ey, p.curved, 5.4, 1.65);
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha = f * 0.58;
+        batch.fill(ctx);
         continue;
       }
 
       const e = easeInOutCubic(clamp(k, 0, 1));
       if (k <= 1) {
-        // Lit part of the line behind the head.
-        const tail = Math.max(0, e - 0.22);
-        ctx.globalAlpha = 0.44 * (1 - 0.5 * e);
-        ctx.strokeStyle = p.color;
-        ctx.lineWidth = 1;
-        ctx.lineCap = 'butt';
-        ctx.beginPath();
-        const steps = p.curved ? 8 : 1;
-        for (let i = 0; i <= steps; i++) {
-          const tt = lerp(tail, e, i / steps);
+        const batch = new DotBatch(this.bs);
+        const trailing = p.person ? 6 : 4;
+        for (let j = trailing; j >= 0; j--) {
+          const tt = e - j * (p.person ? 0.032 : 0.04);
+          if (tt < 0) continue;
           const pt = this.pathPoint(sx, sy, qx, qy, ex, ey, tt, p.curved);
-          if (i === 0) ctx.moveTo(pt[0]!, pt[1]!);
-          else ctx.lineTo(pt[0]!, pt[1]!);
+          this.packetCluster(batch, pt[0]!, pt[1]!, j === 0 ? (p.person ? 1.52 : 1.36) : 0.72);
         }
-        ctx.stroke();
-        const head = this.pathPoint(sx, sy, qx, qy, ex, ey, e, p.curved);
-        ctx.globalAlpha = 0.95;
         ctx.fillStyle = p.color;
-        ctx.fillRect(head[0]! - 2.5, head[1]! - 2.5, 5, 5);
+        ctx.globalAlpha = (p.person ? 0.98 : 0.9) * (1 - e * 0.12);
+        batch.fill(ctx);
       } else {
-        // Arrival burst.
+        // Arrival burst: the expanding ring is itself a ring of dots.
         const f = (k - 1) / 0.35;
-        const size = 20 + f * 56;
-        ctx.globalAlpha = (1 - f) * 0.9;
-        ctx.drawImage(this.sprites.ring(p.color, 96, 2.2), ex - size / 2, ey - size / 2, size, size);
+        const radius = 7 + f * 24;
+        const batch = new DotBatch(this.bs);
+        const count = 14;
+        for (let i = 0; i < count; i++) {
+          const aa = (i / count) * TAU;
+          batch.dot(ex + Math.cos(aa) * radius, ey + Math.sin(aa) * radius, 1.8);
+        }
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha = (1 - f) * 0.78;
+        batch.fill(ctx);
         if (!p.burst) {
           p.burst = true;
           if (!p.toBranch) {
             const tv = this.workers.get(p.toId);
             if (tv) tv.flash = Math.max(tv.flash, 0.9);
-            else if (this.state?.coordinator?.id === p.toId) this.hubFlash = Math.max(this.hubFlash, 0.8);
+            else if (this.state?.coordinator?.id === p.toId || this.state?.coordinator?.id === p.fromId) this.hubFlash = Math.max(this.hubFlash, 0.8);
           }
         }
       }
@@ -1281,6 +1348,7 @@ export class Wheel {
     for (const v of this.satellites.values()) if (v.alpha > 0.05) this.pushRect(v.x - v.r - 2, v.y - v.r - 2, v.x + v.r + 2, v.y + v.r + 2);
     const { cx, cy, hubR } = this;
     this.pushRect(cx - hubR - 12, cy - hubR - 12, cx + hubR + 12, cy + hubR + 12);
+    this.pushRect(this.personX - 24, this.personY - 16, this.personX + 24, this.personY + 30);
     if (this.insetL > 0) this.pushRect(-10, -10, this.insetL, this.cssH + 10);
     if (this.insetR > 0) this.pushRect(this.cssW - this.insetR, -10, this.cssW + 10, this.cssH + 10);
 
@@ -1288,7 +1356,7 @@ export class Wheel {
       const v = item.node;
       if (v) {
         v.labelPrio = 0;
-        if (v.alpha < 0.3 || v.leaving) {
+        if (v.alpha < 0.3 || v.leaving || v.to === 'done') {
           v.labelPrio = -1;
           continue;
         }

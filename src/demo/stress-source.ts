@@ -1,5 +1,6 @@
 import {
   CONTRACT_VERSION,
+  PERSON_NODE_ID,
   type AgentKind,
   type AgentNode,
   type AgentState,
@@ -499,6 +500,7 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
             sendMessage('worker_done', 'DONE', n, coordinator, subject, now);
             pushEvent({ atMs: now, type: 'task_done', tag: 'DONE', agentId: n.id, targetId: null, text: subject, taskId: w.taskId });
             latestReport = { messageId: `msg_${seq}`, agentId: n.id, outcome: 'succeeded', subject, summary: `${pick(['Built', 'Fixed', 'Wired', 'Polished'])} ${(n.currentTaskTitle ?? 'the task').toLowerCase()}; typecheck, tests and build pass.`, atMs: now };
+            pushEvent({ atMs: now + 900, type: 'person_message', tag: 'REPLY', agentId: coordinator.id, targetId: PERSON_NODE_ID, text: 'completion reported to you' });
             pushMarker({ atMs: now, kind: 'done', agentId: n.id, label: subject });
             w.nextState = 'idle';
             w.phaseUntil = now + between(6000, 14000);
@@ -539,6 +541,13 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
       } else {
         sendMessage('reply', 'REPLY', coordinator, w.node, pick(['Go ahead.', 'Use the contract as is.', 'Skip it, out of scope.', 'Approved.']), now);
       }
+    }
+
+    // Occasional synthetic operator prompts make the person endpoint visible. They
+    // are explicit stress traffic, not a reconstruction of real user history.
+    if (rng() < dt / 7) {
+      pushEvent({ atMs: now, type: 'person_message', tag: 'SEND', agentId: PERSON_NODE_ID, targetId: coordinator.id, text: 'prompt sent' });
+      pushEvent({ atMs: now + 1100, type: 'person_message', tag: 'REPLY', agentId: coordinator.id, targetId: PERSON_NODE_ID, text: 'reply completed' });
     }
 
     // Stalls: always keep at least one alive.
@@ -592,6 +601,7 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
       branches: branches.map((b) => ({ ...b })),
       tasks: taskList,
       messages: [...messages],
+      personActivity: [],
       latestReport: latestReport ? { ...latestReport } : null,
       stats: {
         agentsRunning: running,

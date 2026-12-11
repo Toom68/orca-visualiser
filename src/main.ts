@@ -1,5 +1,6 @@
 import '@fontsource-variable/bricolage-grotesque';
 import '@fontsource-variable/martian-mono';
+import '@fontsource/silkscreen/700.css';
 import './styles.css';
 import { startApp } from './app';
 import { createOnboarding } from './onboarding';

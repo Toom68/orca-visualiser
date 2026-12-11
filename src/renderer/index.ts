@@ -2,6 +2,7 @@ import type { DataMode, VizEvent, VizState } from '../shared/contract';
 import { RamChart } from './chart';
 import { buildStage, type StageRefs } from './dom';
 import { Feed } from './feed';
+import { dotMatrixTextSprite } from './dither';
 import { loadFonts } from './fonts';
 import { formatGb } from './format';
 import { Hud } from './hud';
@@ -171,6 +172,7 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
   void loadFonts().then(() => {
     sprites.flush();
     wheel.invalidateText();
+    hud.refreshDotType();
   });
 
   /* ---------------------------------------------------------- frame loop */
@@ -197,10 +199,12 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
       sampleSum += dt;
       if (dt > sampleWorst) sampleWorst = dt;
     }
-    if (options.fps && t - shown > 500) {
+    if (options.fps && t - shown > 1000) {
       shown = t;
       const s = fpsStats();
-      refs.fps.textContent = `${(1000 / Math.max(0.001, s.avgMs)).toFixed(1)} fps  avg ${s.avgMs.toFixed(2)} ms  p99 ${s.p99Ms.toFixed(1)}  worst ${s.worstMs.toFixed(1)} ms  js ${s.workMs.toFixed(2)}/${s.workWorstMs.toFixed(1)} ms  ${s.seconds.toFixed(0)} s  >20ms: ${s.over20}`;
+      const fpsText = `${(1000 / Math.max(0.001, s.avgMs)).toFixed(1)} fps  avg ${s.avgMs.toFixed(2)} ms  p99 ${s.p99Ms.toFixed(1)}  worst ${s.worstMs.toFixed(1)} ms  js ${s.workMs.toFixed(2)}/${s.workWorstMs.toFixed(1)} ms  ${s.seconds.toFixed(0)} s  >20ms: ${s.over20}`;
+      refs.fps.setAttribute('aria-label', fpsText);
+      refs.fps.replaceChildren(dotMatrixTextSprite(fpsText, '#a3a29c', 1));
     }
   };
 

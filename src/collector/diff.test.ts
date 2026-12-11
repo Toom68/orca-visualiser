@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { CONTRACT_VERSION, type AgentNode, type BranchNode, type MessageEdge, type SourceName, type SourceStatus, type VizState } from '../shared/contract';
+import { CONTRACT_VERSION, PERSON_NODE_ID, type AgentNode, type BranchNode, type MessageEdge, type SourceName, type SourceStatus, type VizState } from '../shared/contract';
 import { diffStates, resetDiffSequenceForTests } from './diff';
 
 function sources(): Record<SourceName, SourceStatus> {
@@ -97,6 +97,7 @@ function state(overrides: Partial<VizState> = {}): VizState {
     branches: [],
     tasks: [],
     messages: [],
+    personActivity: [],
     latestReport: null,
     stats: {
       agentsRunning: 0,
@@ -199,5 +200,23 @@ describe('diffStates', () => {
     }), 2_000);
     expect(many.map((event) => event.seq)).toEqual([...many.map((event) => event.seq)].sort((a, b) => a - b));
     expect(new Set(many.map((event) => event.seq)).size).toBe(many.length);
+  });
+});
+
+
+describe('person message events', () => {
+  it('emits person-to-agent and agent-to-person packet events from retained dialogue rows', () => {
+    resetDiffSequenceForTests();
+    const before = state({ agents: [node()] });
+    const after = state({
+      agents: [node()],
+      personActivity: [
+        { id: 'person:20', sessionId: 'session-live', role: 'user', atMs: 1_500, agentId: 'w:one' },
+        { id: 'person:21', sessionId: 'session-live', role: 'assistant', atMs: 1_800, agentId: 'w:one' },
+      ],
+    });
+    const events = diffStates(before, after, 2_000).filter((event) => event.type === 'person_message');
+    expect(events[0]).toMatchObject({ agentId: PERSON_NODE_ID, targetId: 'w:one', tag: 'SEND', atMs: 1_500 });
+    expect(events[1]).toMatchObject({ agentId: 'w:one', targetId: PERSON_NODE_ID, tag: 'REPLY', atMs: 1_800 });
   });
 });

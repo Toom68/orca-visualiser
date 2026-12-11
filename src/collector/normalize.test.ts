@@ -184,3 +184,68 @@ describe('normalize details', () => {
     expect(node?.tools).toEqual({ edit: 2, exec: 1, search: 1, other: 1 });
   });
 });
+
+
+describe('worker liveness honesty', () => {
+  const worker = (overrides: Partial<OrcaWorker>): OrcaWorker => ({
+    dispatchId: 'ctx_000000000001',
+    taskId: 'task_000000000001',
+    state: 'working',
+    liveness: 'verified',
+    terminal: 'term_00000000-0000-4000-8000-000000000001',
+    terminalState: 'running',
+    workspace: 'repo::C:/repo/work',
+    host: 'local',
+    attention: [],
+    ...overrides,
+  });
+
+  const rawFor = (workers: OrcaWorker[]) => ({
+    runs: [{ id: 'run_000000000001', objective: 'run' }],
+    workersByRun: { run_000000000001: workers },
+    tasksByRun: { run_000000000001: [] },
+    inboxByRun: { run_000000000001: [] },
+  });
+
+  it('collapses retried dispatch lineage in one worktree to one current worker node', () => {
+    const state = buildState(rawFor([
+      worker({ dispatchId: 'ctx_dead00000001', taskId: 'task_dead00000001', state: 'failed', terminal: 'term_dead0000-0000-4000-8000-000000000001' }),
+      worker({ dispatchId: 'ctx_live00000001', taskId: 'task_live00000001', state: 'working', terminal: 'term_live0000-0000-4000-8000-000000000001' }),
+    ]), null, 1_000);
+    const workers = state.agents.filter((node) => node.role === 'worker');
+    expect(workers).toHaveLength(1);
+    expect(workers[0]?.state).toBe('working');
+    expect(workers[0]?.dispatchIds.sort()).toEqual(['ctx_dead00000001', 'ctx_live00000001'].sort());
+  });
+
+  it('treats a live orchestration row with a dead terminal as dead', () => {
+    const state = buildState(rawFor([
+      worker({ terminalState: 'exited' }),
+    ]), null, 1_000);
+    expect(state.agents.find((node) => node.role === 'worker')?.state).toBe('failed');
+  });
+
+  it('attributes Devin dialogue rows through dispatch sessions without inventing timing', () => {
+    const live = worker({ dispatchId: 'ctx_live00000001', taskId: 'task_live00000001' });
+    const state = buildState({
+      ...rawFor([live]),
+      devinSessions: [{
+        id: 'session-live',
+        workingDirectory: 'C:/repo/work',
+        model: '',
+        title: null,
+        createdAtSec: 1,
+        lastActivityAtSec: 2,
+        firstUserDispatchIds: ['ctx_live00000001'],
+      }],
+      devinDialogueRows: [
+        { rowId: 20, sessionId: 'session-live', createdAtSec: 1, role: 'user', hasContent: true, hasToolCalls: false },
+        { rowId: 21, sessionId: 'session-live', createdAtSec: 2, role: 'assistant', hasContent: true, hasToolCalls: false },
+      ],
+    }, null, 3_000);
+    const node = state.agents.find((item) => item.role === 'worker');
+    expect(state.personActivity).toHaveLength(2);
+    expect(state.personActivity.map((row) => row.agentId)).toEqual([node?.id, node?.id]);
+    expect(state.personActivity.map((row) => row.atMs)).toEqual([1_000, 2_000]);
+  });
+});
