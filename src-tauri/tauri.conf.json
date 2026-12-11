@@ -19,11 +19,12 @@
         "minWidth": 960,
         "minHeight": 600,
         "center": true,
-        "backgroundColor": "#05070B"
+        "backgroundColor": "#05070B",
+        "backgroundThrottling": "disabled"
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src ipc: http://ipc.localhost"
     }
   },
   "bundle": {
@@ -38,6 +39,16 @@
     ],
     "macOS": {
       "signingIdentity": "-"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM1MDA1MzRGQTZDNzc3REQKUldUZGQ4ZW1UMU1BTlZKWVQxVUZJbVk5bG1EZTNEMExoaTAvazJLZ051MWJYR2tyaW1IVzF1QzUK",
+      "endpoints": ["https://github.com/Toom68/orca-visualiser/releases/latest/download/latest.json"],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devin-max-row-id"
+description = "Enables the devin_max_row_id command without any pre-configured scope."
+commands.allow = ["devin_max_row_id"]
+
+[[permission]]
+identifier = "deny-devin-max-row-id"
+description = "Denies the devin_max_row_id command without any pre-configured scope."
+commands.deny = ["devin_max_row_id"]
