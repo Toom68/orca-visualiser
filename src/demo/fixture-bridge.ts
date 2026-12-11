@@ -1,4 +1,4 @@
-import type { Bridge, DevinSessionRow, DevinUsageRow, DevinUsageTotal, MachineSettings, MachineStatus, SourceRequest, SourceResult } from '../shared/contract';
+import type { Bridge, DevinDialogueRow, DevinSessionRow, DevinUsageRow, DevinUsageTotal, MachineSettings, MachineStatus, SourceRequest, SourceResult } from '../shared/contract';
 import { machineStatusExample } from '../onboarding/machine-examples';
 import type { CollectorClock } from '../collector/collector';
 import {
@@ -131,6 +131,10 @@ export class FixtureBridge implements Bridge {
 
   async devinUsageSince(afterRowId: number, limit: number): Promise<DevinUsageRow[]> {
     return usageRowsAt(this.time()).filter((row) => row.rowId > afterRowId).slice(0, limit);
+  }
+
+  async devinDialogueSince(): Promise<DevinDialogueRow[]> {
+    return [];
   }
 
   async devinDefaultModel(): Promise<string | null> {

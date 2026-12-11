@@ -5,11 +5,13 @@ import {
   type BranchNode,
   type CommitInfo,
   type DataMode,
+  type DevinDialogueRow,
   type DevinSessionRow,
   type DevinUsageRow,
   type DevinUsageTotal,
   type GitStatsRaw,
   type MessageEdge,
+  type PersonActivity,
   type RamPoint,
   type Report,
   type SourceName,
@@ -42,6 +44,7 @@ export interface NormalizeRaw {
   devinSessions?: DevinSessionRow[];
   devinUsageTotals?: Record<string, DevinUsageTotal[]> | Map<string, DevinUsageTotal[]>;
   devinUsageRows?: DevinUsageRow[];
+  devinDialogueRows?: DevinDialogueRow[];
   devinModels?: ModelCatalog | null;
   devinDefaultModel?: string | null;
 }
@@ -69,6 +72,7 @@ interface EffectiveWorker {
   stage: string | null;
   liveness: string | null;
   terminal: string | null;
+  terminalState: string | null;
   workspace: string | null;
   settled: boolean;
   waitingOnHuman: boolean;
@@ -291,7 +295,28 @@ function groupWorkers(workers: OrcaWorker[]): WorkerGroup[] {
       });
     }
   }
-  return groups;
+  // Retried dispatches often receive a fresh terminal even though they are one
+  // logical worker lineage in one worktree. Collapse exact same-path groups so a
+  // zombie retry can never occupy a second full node; pickRepresentative below
+  // then shows the non-settled/current member of that lineage.
+  const byPath = new Map<string, WorkerGroup>();
+  const collapsed: WorkerGroup[] = [];
+  for (const group of groups) {
+    const path = group.workspace ? normalizePathKey(splitWorktreeId(group.workspace).path ?? group.workspace) : null;
+    if (!path) {
+      collapsed.push(group);
+      continue;
+    }
+    const existing = byPath.get(path);
+    if (!existing) {
+      byPath.set(path, group);
+      collapsed.push(group);
+      continue;
+    }
+    existing.workers.push(...group.workers);
+    existing.terminal ??= group.terminal;
+  }
+  return collapsed;
 }
 
 function selectRunId(runs: OrcaRun[], workersForRun: (runId: string) => OrcaWorker[], pinnedRunId: string | null | undefined): string | null {
@@ -351,6 +376,7 @@ function pickRepresentative(group: WorkerGroup, effective: EffectiveWorker[]): E
     stage: null,
     liveness: null,
     terminal: group.terminal,
+    terminalState: null,
     workspace: group.workspace,
     settled: false,
     waitingOnHuman: false,
@@ -484,8 +510,14 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
   for (const group of groups) {
     const effective = group.workers.map((worker) => {
       const show = lookup(raw.workerShows, worker.dispatchId) ?? null;
-      const state = show?.state ?? worker.state;
+      let state = show?.state ?? worker.state;
       const stage = show?.stage ?? null;
+      const terminalState = show?.terminalState ?? worker.terminalState ?? null;
+      // A dead terminal is dead even when the orchestration row still says
+      // working; otherwise zombie lineage reads as an active fleet.
+      if (['exited', 'dead', 'closed', 'stopped'].includes((terminalState ?? '').toLowerCase()) && !isSettledEffective(state, stage)) {
+        state = 'exited';
+      }
       const waitingOnHuman = (show?.waitingOnHuman ?? '').toLowerCase() === 'yes';
       return {
         worker,
@@ -494,6 +526,7 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
         stage,
         liveness: show?.liveness ?? worker.liveness,
         terminal: show?.terminal ?? worker.terminal,
+        terminalState,
         workspace: show?.workspace ?? worker.workspace,
         settled: isSettledEffective(state, stage),
         waitingOnHuman,
@@ -879,6 +912,45 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
     }
   }
 
+  // Person traffic uses only message_nodes rows that Devin actually recorded.
+  // Attribution is deliberately conservative: a direct session match wins; failing
+  // that, the session working directory is compared with known worktree paths. When
+  // neither is certain the packet is attributed to the hub rather than inventing a
+  // worker. Burst coalescing is a rendering concern in the wheel, not a data rewrite.
+  const ownerBySession = new Map<string, string | null>();
+  const ownerForSession = (sessionId: string): string | null => {
+    if (ownerBySession.has(sessionId)) return ownerBySession.get(sessionId) ?? null;
+    let owner: string | null = null;
+    for (const node of [...nodes, ...(coordinator ? [coordinator] : [])]) {
+      if (node.devinSessionId === sessionId) {
+        owner = node.id;
+        break;
+      }
+    }
+    const session = sessions.find((item) => item.id === sessionId) ?? null;
+    if (!owner && session) {
+      const matched = nodes.find((node) =>
+        node.dispatchIds.some((dispatchId) => session.firstUserDispatchIds.includes(dispatchId)) ||
+        samePath(session.workingDirectory, node.worktreePath),
+      );
+      if (matched) owner = matched.id;
+    }
+    ownerBySession.set(sessionId, owner);
+    return owner;
+  };
+  const personCutoffMs = nowMs - 20 * 60_000;
+  const personActivity: PersonActivity[] = (raw.devinDialogueRows ?? [])
+    .filter((row) => row.createdAtSec * 1000 >= personCutoffMs)
+    .filter((row) => row.role === 'user' ? row.hasContent : row.hasContent || row.hasToolCalls)
+    .map((row) => ({
+      id: `person:${row.rowId}`,
+      sessionId: row.sessionId,
+      role: row.role,
+      atMs: row.createdAtSec * 1000,
+      agentId: ownerForSession(row.sessionId),
+    }))
+    .slice(-240);
+
   const state: VizState = {
     version: CONTRACT_VERSION,
     mode,
@@ -890,6 +962,7 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
     branches,
     tasks,
     messages,
+    personActivity,
     latestReport,
     stats,
     ramSeries,

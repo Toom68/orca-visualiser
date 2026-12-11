@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devin-dialogue-since"
+description = "Enables the devin_dialogue_since command without any pre-configured scope."
+commands.allow = ["devin_dialogue_since"]
+
+[[permission]]
+identifier = "deny-devin-dialogue-since"
+description = "Denies the devin_dialogue_since command without any pre-configured scope."
+commands.deny = ["devin_dialogue_since"]

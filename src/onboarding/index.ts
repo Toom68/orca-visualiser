@@ -54,7 +54,7 @@ export function createOnboarding(callbacks: OnboardingCallbacks): OnboardingCont
 
   const eyebrow = document.createElement('p');
   eyebrow.className = 'setup-eyebrow';
-  eyebrow.textContent = 'ORCA VISUALISER · LOCAL SETUP';
+  eyebrow.textContent = 'Orca Visualiser · local setup';
 
   const title = document.createElement('h1');
   const summary = document.createElement('p');
@@ -181,11 +181,11 @@ export function createOnboarding(callbacks: OnboardingCallbacks): OnboardingCont
       clear(rows);
       rows.append(
         row('Orca CLI', status.orca.version ? `v${status.orca.version}` : (status.orca.error ?? 'missing'), probeState(status.orca.state)),
-        row('git', status.git.version ? `v${status.git.version}` : 'n/a', probeState(status.git.state)),
+        row('Git', status.git.version ? `v${status.git.version}` : 'n/a', probeState(status.git.state)),
         row('Devin database', status.devinDb.readable ? 'readable' : 'n/a', status.devinDb.readable ? 'ok' : 'missing'),
       );
       for (const issue of state.issues) {
-        rows.append(row('degraded', issue, 'warn'));
+        rows.append(row('Degraded', issue, 'warn'));
       }
       lookedList.textContent = status.orca.looked
         .map((entry) => `${entry.kind}: ${entry.path} — ${entry.outcome}`)

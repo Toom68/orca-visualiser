@@ -112,13 +112,18 @@ export class Hud {
     this.tTopSpend = mk(refs.topSpend, (v) => `$${v.toFixed(2)}`);
   }
 
+  refreshDotType(): void {
+    const label = this.refs.badgeText.dataset.label;
+    if (label) this.refs.badgeText.replaceChildren(dotMatrixTextSprite(label, '#a3a29c', 1));
+  }
+
   setMode(mode: VizState['mode'] | null): void {
     const b = modeBadge(mode);
     this.refs.badge.dataset.kind = b.kind;
     this.refs.badgeText.setAttribute('aria-label', b.text);
     if (this.refs.badgeText.dataset.label !== b.text) {
       this.refs.badgeText.dataset.label = b.text;
-      this.refs.badgeText.replaceChildren(dotMatrixTextSprite(b.text, '#a3a29c'));
+      this.refs.badgeText.replaceChildren(dotMatrixTextSprite(b.text, '#a3a29c', 1));
     }
   }
 

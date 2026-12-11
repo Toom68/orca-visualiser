@@ -37,6 +37,15 @@ WHERE session_id = ?1 AND row_id <= ?2
   AND json_extract(chat_message, '$.role') = 'assistant'
 GROUP BY model;";
 
+const DIALOGUE_SINCE_SQL: &str = "SELECT row_id, session_id, created_at,
+       json_extract(chat_message, '$.role'),
+       COALESCE(length(COALESCE(json_extract(chat_message, '$.content'), '')) > 0, 0),
+       COALESCE(json_type(chat_message, '$.tool_calls') IN ('array', 'object'), 0)
+FROM message_nodes
+WHERE row_id > ?1 AND json_extract(chat_message, '$.role') IN ('user', 'assistant')
+ORDER BY row_id ASC
+LIMIT ?2;";
+
 const USAGE_SINCE_SQL: &str = "SELECT row_id, session_id, created_at,
        json_extract(chat_message, '$.metadata.generation_model'),
        COALESCE(json_extract(chat_message, '$.metadata.metrics.input_tokens'), 0),
@@ -73,6 +82,17 @@ pub struct DevinUsageTotal {
     pub cache_write: i64,
     pub messages: i64,
     pub max_row_id: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevinDialogueRow {
+    pub row_id: i64,
+    pub session_id: String,
+    pub created_at_sec: i64,
+    pub role: String,
+    pub has_content: bool,
+    pub has_tool_calls: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -180,6 +200,26 @@ impl DevinDb {
                 cache_write: row.get(4)?,
                 messages: row.get(5)?,
                 max_row_id: row.get::<_, Option<i64>>(6)?.unwrap_or(0),
+            })
+        })?;
+        rows.collect()
+    }
+
+    pub fn dialogue_since(
+        &self,
+        after_row_id: i64,
+        limit: i64,
+    ) -> rusqlite::Result<Vec<DevinDialogueRow>> {
+        let limit = limit.clamp(1, 1000);
+        let mut stmt = self.conn.prepare(DIALOGUE_SINCE_SQL)?;
+        let rows = stmt.query_map(params![after_row_id, limit], |row| {
+            Ok(DevinDialogueRow {
+                row_id: row.get(0)?,
+                session_id: row.get(1)?,
+                created_at_sec: row.get(2)?,
+                role: row.get(3)?,
+                has_content: row.get::<_, i64>(4)? != 0,
+                has_tool_calls: row.get::<_, i64>(5)? != 0,
             })
         })?;
         rows.collect()
@@ -389,6 +429,10 @@ pub fn devin_usage_totals(session_id: String, up_to_row_id: i64) -> Vec<DevinUsa
 
 pub fn devin_usage_since(after_row_id: i64, limit: i64) -> Vec<DevinUsageRow> {
     with_default_db(Vec::new(), |db| db.usage_since(after_row_id, limit))
+}
+
+pub fn devin_dialogue_since(after_row_id: i64, limit: i64) -> Vec<DevinDialogueRow> {
+    with_default_db(Vec::new(), |db| db.dialogue_since(after_row_id, limit))
 }
 
 pub fn devin_default_model() -> Option<String> {

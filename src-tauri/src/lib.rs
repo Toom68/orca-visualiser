@@ -3,10 +3,10 @@ mod bridge;
 use bridge::{
     configure_settings_path, current_machine_settings as bridge_current_machine_settings,
     devin_default_model as bridge_devin_default_model, devin_max_row_id as bridge_devin_max_row_id,
-    devin_sessions as bridge_devin_sessions, devin_usage_since as bridge_devin_usage_since,
+    devin_dialogue_since as bridge_devin_dialogue_since, devin_sessions as bridge_devin_sessions, devin_usage_since as bridge_devin_usage_since,
     devin_usage_totals as bridge_devin_usage_totals, machine_status_sync,
     read_source_sync, save_machine_settings as bridge_save_machine_settings,
-    validate_machine_settings_input, DevinSessionRow, DevinUsageRow, DevinUsageTotal,
+    validate_machine_settings_input, DevinDialogueRow, DevinSessionRow, DevinUsageRow, DevinUsageTotal,
     MachineSettings, MachineStatus, SourceRequest, SourceResult,
 };
 
@@ -43,6 +43,13 @@ async fn devin_usage_totals(session_id: String, up_to_row_id: i64) -> Vec<DevinU
 #[tauri::command]
 async fn devin_usage_since(after_row_id: i64, limit: i64) -> Vec<DevinUsageRow> {
     tauri::async_runtime::spawn_blocking(move || bridge_devin_usage_since(after_row_id, limit))
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn devin_dialogue_since(after_row_id: i64, limit: i64) -> Vec<DevinDialogueRow> {
+    tauri::async_runtime::spawn_blocking(move || bridge_devin_dialogue_since(after_row_id, limit))
         .await
         .unwrap_or_default()
 }
@@ -99,6 +106,7 @@ pub fn run() {
             devin_sessions,
             devin_usage_totals,
             devin_usage_since,
+            devin_dialogue_since,
             devin_default_model,
             machine_status,
             machine_settings,

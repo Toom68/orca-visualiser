@@ -6,6 +6,7 @@ fn main() {
             "devin_sessions",
             "devin_usage_totals",
             "devin_usage_since",
+            "devin_dialogue_since",
             "devin_default_model",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");

@@ -12,6 +12,7 @@
     "allow-devin-sessions",
     "allow-devin-usage-totals",
     "allow-devin-usage-since",
+    "allow-devin-dialogue-since",
     "allow-devin-default-model",
     "allow-machine-status",
     "allow-machine-settings",

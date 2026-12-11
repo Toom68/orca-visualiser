@@ -3,6 +3,7 @@ import {
   type Bridge,
   type CollectorCapabilities,
   type DataMode,
+  type DevinDialogueRow,
   type DevinSessionRow,
   type DevinUsageRow,
   type DevinUsageTotal,
@@ -139,6 +140,7 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
   let pinGeneration = 0;
   let workerRunRotation = 0;
   let usageCursor: number | null = null;
+  let dialogueCursor: number | null = null;
   let runsLoaded = false;
   let memoryObservedAtMs: number | null = null;
   let observationStartedAtMs: number | null = null;
@@ -163,6 +165,7 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
   const devinSessionsData: { value: DevinSessionRow[] } = { value: [] };
   const devinUsageTotals = new Map<string, DevinUsageTotal[]>();
   const devinUsageRowsById = new Map<number, DevinUsageRow>();
+  const devinDialogueRowsById = new Map<number, DevinDialogueRow>();
   const bootstrappedUsageSessions = new Set<string>();
   let memoryData: OrcaMemory | null = null;
   let devinModels: ModelCatalog = new Map();
@@ -387,6 +390,26 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
       }
       after = usageCursor;
     }
+
+    if (dialogueCursor === null) {
+      // Person traffic is an activity signal, not a historical reconstruction.
+      // Start at the current head and then follow row ids exactly; no invented timing.
+      dialogueCursor = usageCursor;
+    }
+    let dialogueAfter = dialogueCursor;
+    while (dialogueAfter !== null) {
+      const rows = await callBridge(() => bridge.devinDialogueSince(dialogueAfter, 500));
+      let highest = dialogueAfter;
+      for (const row of rows) {
+        devinDialogueRowsById.set(row.rowId, row);
+        highest = Math.max(highest, row.rowId);
+      }
+      dialogueCursor = Math.max(dialogueCursor, highest);
+      if (rows.length < 500) {
+        break;
+      }
+      dialogueAfter = dialogueCursor;
+    }
   }
 
   async function pollDevinModels(): Promise<void> {
@@ -426,6 +449,7 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
       devinSessions: devinSessionsData.value,
       devinUsageTotals,
       devinUsageRows: [...devinUsageRowsById.values()].sort((left, right) => left.rowId - right.rowId),
+      devinDialogueRows: [...devinDialogueRowsById.values()].sort((left, right) => left.rowId - right.rowId),
       devinModels,
       devinDefaultModel,
     };

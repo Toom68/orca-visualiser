@@ -1,5 +1,8 @@
 export const CONTRACT_VERSION = 1 as const;
 
+/** Reserved wheel endpoint for the human operator; never an agent node. */
+export const PERSON_NODE_ID = 'person:user' as const;
+
 export type DataMode = 'live' | 'demo' | 'stress';
 
 export type AgentKind = 'devin' | 'claude' | 'codex' | (string & {});
@@ -179,6 +182,15 @@ export interface RunInfo {
   objective: string;
 }
 
+export interface PersonActivity {
+  id: string;
+  sessionId: string;
+  role: 'user' | 'assistant';
+  atMs: number;
+  /** Wheel agent attributed by session/worktree matching; null means the hub. */
+  agentId: string | null;
+}
+
 export interface VizState {
   version: typeof CONTRACT_VERSION;
   mode: DataMode;
@@ -190,6 +202,7 @@ export interface VizState {
   branches: BranchNode[];
   tasks: TaskInfo[];
   messages: MessageEdge[];
+  personActivity: PersonActivity[];
   latestReport: Report | null;
   stats: Stats;
   ramSeries: RamPoint[];
@@ -209,7 +222,8 @@ export type EventType =
   | 'stall_detected'
   | 'stall_cleared'
   | 'commit'
-  | 'tool_call';
+  | 'tool_call'
+  | 'person_message';
 
 export type FeedTag = 'START' | 'SEND' | 'ASK' | 'REPLY' | 'DONE' | 'FAIL' | 'STALL' | 'COMMIT' | 'STATE' | 'TOOL';
 
@@ -223,9 +237,11 @@ export interface VizEvent {
   targetId: string | null;
   text: string;
   messageId?: string;
+  messageType?: MessageType;
   taskId?: string;
   branchId?: string;
   toolKind?: keyof ToolCounts;
+  sessionId?: string;
 }
 
 export type StreamMessage =
@@ -300,6 +316,15 @@ export interface DevinUsageRow {
   cacheRead: number;
   cacheWrite: number;
   toolNames: string[];
+}
+
+export interface DevinDialogueRow {
+  rowId: number;
+  sessionId: string;
+  createdAtSec: number;
+  role: 'user' | 'assistant';
+  hasContent: boolean;
+  hasToolCalls: boolean;
 }
 
 export type MachineProbeState = 'ok' | 'missing' | 'unusable' | 'below-minimum';
@@ -379,6 +404,7 @@ export interface Bridge {
   devinSessions(sinceSec: number): Promise<DevinSessionRow[]>;
   devinUsageTotals(sessionId: string, upToRowId: number): Promise<DevinUsageTotal[]>;
   devinUsageSince(afterRowId: number, limit: number): Promise<DevinUsageRow[]>;
+  devinDialogueSince(afterRowId: number, limit: number): Promise<DevinDialogueRow[]>;
   devinDefaultModel(): Promise<string | null>;
   machineStatus(force?: boolean): Promise<MachineStatus>;
   machineSettings(): Promise<MachineSettings>;

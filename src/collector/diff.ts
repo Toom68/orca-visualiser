@@ -1,4 +1,4 @@
-import type { AgentNode, FeedTag, ToolCounts, VizEvent, VizState } from '../shared/contract';
+import { PERSON_NODE_ID, type AgentNode, type FeedTag, type ToolCounts, type VizEvent, type VizState } from '../shared/contract';
 
 let sequence = 0;
 
@@ -166,6 +166,7 @@ export function diffStates(prev: VizState | null, next: VizState, nowMs: number)
       agentId: message.fromId,
       targetId: message.toId,
       messageId: message.id,
+      messageType: message.type,
       text: shorten(message.subject || message.preview, 96),
     }));
     if (message.type === 'worker_done') {
@@ -179,6 +180,22 @@ export function diffStates(prev: VizState | null, next: VizState, nowMs: number)
         text: `report: ${shorten(message.subject, 88)}`,
       }));
     }
+  }
+
+  const previousPersonIds = new Set((prev.personActivity ?? []).map((activity) => activity.id));
+  for (const activity of next.personActivity ?? []) {
+    if (previousPersonIds.has(activity.id)) continue;
+    const endpoint = activity.agentId ?? next.coordinator?.id ?? null;
+    const user = activity.role === 'user';
+    events.push(makeEvent(activity.atMs, {
+      id: activity.id,
+      type: 'person_message',
+      tag: user ? 'SEND' : 'REPLY',
+      agentId: user ? PERSON_NODE_ID : endpoint,
+      targetId: user ? endpoint : PERSON_NODE_ID,
+      sessionId: activity.sessionId,
+      text: user ? 'prompt sent' : 'reply completed',
+    }));
   }
 
   for (const node of next.agents) {
