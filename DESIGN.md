@@ -130,10 +130,16 @@ Where it lives:
   distance as print texture, invisible as noise.
 - **Empty and onboarding states** use dithered halftone artwork — never stock
   illustration, never smooth-shaded art.
-- **The mode badge** is the single typographic exception in the system: it may be
-  rendered in dot-matrix caps, because that indicator on a physical instrument is a
-  dot-matrix LED. Monochrome paper-white (live) or muted amber (demo/stress). This
-  exception applies to the mode badge alone — all other text stays clean.
+- **Two typographic exceptions** may be rendered in dot-matrix caps, because their
+  counterparts on physical instruments are dot-matrix displays: the mode badge, and
+  the now-playing media readout (track/artist — a physical player's display is a
+  dot-matrix LCD). Monochrome paper-white; muted amber where the mode badge warns.
+  These exceptions apply to those two elements alone — all other text stays clean.
+- **Album artwork** is the one external image that enters the system, and it enters
+  through the print pipeline: downscaled, Bayer-dithered to monochrome paper-white
+  ink on graphite — never displayed in color. Even a hot pink cover becomes a
+  halftone plate. This is the wire-service rule applied to the world: color exists
+  only as signal, and album art is not signal.
 
 Bans:
 
