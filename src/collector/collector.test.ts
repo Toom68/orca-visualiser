@@ -81,6 +81,9 @@ class TestBridge implements Bridge {
   sessions: DevinSessionRow[] = [];
   maxRowId = 100;
   usageRows: DevinUsageRow[] = [];
+  workerWorkspace = 'repo::C:/repo/work';
+  agentEntries: Array<Record<string, unknown>> = [];
+  gitStatsErrorFor: ((path: string) => boolean) | null = null;
   private agentsCalls = 0;
   private readonly gateWaiters: Array<() => void> = [];
   private readonly holdWaiters = new Map<string, Array<() => void>>();
@@ -150,7 +153,7 @@ class TestBridge implements Bridge {
       }
       switch (req.source) {
         case 'agents':
-          return this.result(envelope({ agents: [], truncated: false }));
+          return this.result(envelope({ agents: this.agentEntries, truncated: false }));
         case 'runs':
           return this.result(envelope({ runs: [{ id: 'run_000000000001', objective: 'test run' }] }));
         case 'workers':
@@ -162,7 +165,7 @@ class TestBridge implements Bridge {
               liveness: 'verified',
               terminal: 'term_00000000-0000-4000-8000-000000000001',
               terminalState: 'running',
-              workspace: 'repo::C:/repo/work',
+              workspace: this.workerWorkspace,
               host: 'local',
               attention: [],
             }],
@@ -183,7 +186,7 @@ class TestBridge implements Bridge {
             liveness: 'verified',
             terminal: 'term_00000000-0000-4000-8000-000000000001',
             terminalState: 'running',
-            workspace: 'repo::C:/repo/work',
+            workspace: this.workerWorkspace,
             attention: [],
             waitingOnHuman: 'no',
           }));
@@ -197,6 +200,9 @@ class TestBridge implements Bridge {
         case 'devinModels':
           return this.result('  swe-2-1-max                     SWE-2.1 Max  [262144 context, Free]\n');
         case 'gitStats':
+          if (this.gitStatsErrorFor && req.source === 'gitStats' && this.gitStatsErrorFor(req.worktreePath)) {
+            return { ok: false, stdout: '', error: 'invalid request', exitCode: null, latencyMs: 1, atMs: this.clock.now() };
+          }
           return this.result(JSON.stringify({ branch: 'main', mergeBase: 'base', shortstatCommitted: '', shortstatWorking: '', commitCount: 0, log: '' }));
       }
     });
@@ -327,5 +333,65 @@ describe('collector polling', () => {
     expect(timers.count).toBeGreaterThan(0);
     collector.stop();
     expect(timers.count).toBe(0);
+  });
+});
+
+describe('git worktree paths', () => {
+  function gitPaths(bridge: TestBridge): string[] {
+    return bridge.readRequests
+      .filter((request) => request.source === 'gitStats')
+      .map((request) => (request.source === 'gitStats' ? request.worktreePath : ''));
+  }
+
+  function lastSnapshot(messages: StreamMessage[]) {
+    return [...messages].reverse().find((message) => message.kind === 'snapshot');
+  }
+
+  it('strips nested folder-context encoding from workspace paths before polling git', async () => {
+    const { timers, bridge, start, collector } = harness();
+    bridge.workerWorkspace = 'c56db91a-aedc-43fc-a7d0-aecba5e9804c::C:\\Users\\tomy\\Downloads\\hell-bass::workspace:e4518a25-1468-4f4e-88ee-2809e812aeb7';
+    start();
+    await timers.advance(2_000);
+    const paths = gitPaths(bridge);
+    expect(paths.length).toBeGreaterThan(0);
+    for (const path of paths) {
+      expect(path).not.toContain('::');
+      expect(path).toBe('C:\\Users\\tomy\\Downloads\\hell-bass');
+    }
+    collector.stop();
+  });
+
+  it('treats one failing worktree as n/a instead of failing the whole git source', async () => {
+    const { timers, bridge, messages, start, collector } = harness();
+    bridge.agentEntries = [{
+      agent: 'devin',
+      state: 'done',
+      hostId: 'local',
+      worktreeId: 'uuid::C:/dead/path',
+    }];
+    bridge.gitStatsErrorFor = (path) => path.includes('dead');
+    start();
+    await timers.advance(2_000);
+    const paths = gitPaths(bridge);
+    expect(paths).toContain('C:/repo/work');
+    expect(paths).toContain('C:/dead/path');
+    const snapshot = lastSnapshot(messages);
+    expect(snapshot?.kind).toBe('snapshot');
+    if (snapshot?.kind === 'snapshot') {
+      expect(snapshot.state.sources.git.ok).toBe(true);
+    }
+    collector.stop();
+  });
+
+  it('fails the git source only when every worktree path fails', async () => {
+    const { timers, bridge, messages, start, collector } = harness();
+    bridge.gitStatsErrorFor = () => true;
+    start();
+    await timers.advance(2_000);
+    const snapshot = lastSnapshot(messages);
+    if (snapshot?.kind === 'snapshot') {
+      expect(snapshot.state.sources.git.ok).toBe(false);
+    }
+    collector.stop();
   });
 });

@@ -91,7 +91,19 @@ function splitWorktreePath(worktreeId: string | null | undefined): string | null
     return null;
   }
   const index = worktreeId.indexOf('::');
-  return index < 0 ? worktreeId : worktreeId.slice(index + 2);
+  let path = index < 0 ? worktreeId : worktreeId.slice(index + 2);
+  // Orca encodes nested folder-context workspaces as "<uuid>::<path>::workspace:<uuid>".
+  // A second "::" is never legal in a Windows path (only one colon, after the drive
+  // letter), so anything from the next "::" onward is Orca-internal encoding.
+  const nested = path.indexOf('::');
+  if (nested >= 0) {
+    path = path.slice(0, nested);
+  }
+  return path;
+}
+
+function plausibleAbsolutePath(path: string): boolean {
+  return /^([A-Za-z]:[\\/]|\/)/.test(path) && !/[\n\r]/.test(path);
 }
 
 function normalizePathKey(path: string): string {
@@ -288,21 +300,26 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
         paths.set(normalizePathKey(path), path);
       }
     }
-    return [...paths.values()].slice(0, 20);
+    return [...paths.values()].filter(plausibleAbsolutePath).slice(0, 20);
   }
 
   async function pollGit(): Promise<void> {
     const paths = collectWorktreePaths();
     let firstError: unknown = null;
+    let succeeded = 0;
     for (const path of paths) {
       try {
         const result = await callBridge(() => bridge.readSource({ source: 'gitStats', worktreePath: path }));
         gitStats.set(path, parseSourceResult(result, parseGitStatsSource, 'gitStats'));
+        succeeded += 1;
       } catch (error) {
+        // One bad worktree (deleted, malformed, not a repo) means n/a for that
+        // branch, not a git-source outage. Only a total wipeout fails the source.
+        gitStats.set(path, null);
         firstError ??= error;
       }
     }
-    if (firstError) {
+    if (firstError && paths.length > 0 && succeeded === 0) {
       throw firstError;
     }
   }
