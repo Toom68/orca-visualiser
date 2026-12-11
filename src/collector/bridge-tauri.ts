@@ -1,0 +1,26 @@
+import { invoke } from '@tauri-apps/api/core';
+
+import type { Bridge, DevinSessionRow, DevinUsageRow, DevinUsageTotal, SourceRequest, SourceResult } from '../shared/contract';
+
+export function createTauriBridge(): Bridge {
+  return {
+    readSource(req: SourceRequest): Promise<SourceResult> {
+      return invoke<SourceResult>('read_source', { req });
+    },
+    devinMaxRowId(): Promise<number> {
+      return invoke<number>('devin_max_row_id');
+    },
+    devinSessions(sinceSec: number): Promise<DevinSessionRow[]> {
+      return invoke<DevinSessionRow[]>('devin_sessions', { sinceSec });
+    },
+    devinUsageTotals(sessionId: string, upToRowId: number): Promise<DevinUsageTotal[]> {
+      return invoke<DevinUsageTotal[]>('devin_usage_totals', { sessionId, upToRowId });
+    },
+    devinUsageSince(afterRowId: number, limit: number): Promise<DevinUsageRow[]> {
+      return invoke<DevinUsageRow[]>('devin_usage_since', { afterRowId, limit });
+    },
+    devinDefaultModel(): Promise<string | null> {
+      return invoke<string | null>('devin_default_model');
+    },
+  };
+}
