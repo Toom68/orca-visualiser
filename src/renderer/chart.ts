@@ -5,8 +5,8 @@ import { mono } from './fonts';
 import { MARKER_HEX } from './palette';
 
 const GB = 1024 ** 3;
-const UP = '#ff9248';
-const DOWN = '#34d6c0';
+const UP = '#58a67e';
+const DOWN = '#cf5b57';
 
 /** RAM candles with start/done/fail/stall markers. Plain Canvas 2D, redrawn at ~30 fps. */
 export class RamChart {
@@ -80,10 +80,10 @@ export class RamChart {
 
     if (this.series.length === 0) {
       ctx.font = mono(500, 13);
-      ctx.fillStyle = 'rgba(143,166,189,0.8)';
+      ctx.fillStyle = 'rgba(163,162,156,0.86)';
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'center';
-      ctx.fillText('n/a  no RAM samples yet', w / 2, h / 2);
+      ctx.fillText('n/a, no RAM samples yet', w / 2, h / 2);
       return;
     }
 
@@ -126,33 +126,33 @@ export class RamChart {
     const ticks = niceTicks(yMin / GB, yMax / GB, 4);
     for (const tk of ticks) {
       const y = Math.round(yOf(tk * GB)) + 0.5;
-      ctx.strokeStyle = 'rgba(130,190,235,0.10)';
+      ctx.strokeStyle = 'rgba(255,255,255,0.07)';
       ctx.setLineDash([2, 4]);
       ctx.beginPath();
       ctx.moveTo(padL, y);
       ctx.lineTo(padL + plotW, y);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = 'rgba(143,166,189,0.78)';
+      ctx.fillStyle = 'rgba(163,162,156,0.86)';
       ctx.fillText(`${tk.toFixed(tk % 1 ? 1 : 0)} GB`, padL + plotW + 8, y);
     }
     // Total line when in view.
     if (total <= yMax && total >= yMin) {
       const y = Math.round(yOf(total)) + 0.5;
-      ctx.strokeStyle = 'rgba(255,77,109,0.5)';
+      ctx.strokeStyle = 'rgba(207,91,87,0.46)';
       ctx.setLineDash([6, 4]);
       ctx.beginPath();
       ctx.moveTo(padL, y);
       ctx.lineTo(padL + plotW, y);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = 'rgba(255,120,140,0.9)';
+      ctx.fillStyle = 'rgba(207,91,87,0.9)';
       ctx.fillText('total', padL + plotW + 8, y - 9);
     }
 
     // Time labels on the lane axis.
     const mins = Math.max(1, Math.round(winMs / 60000));
-    ctx.fillStyle = 'rgba(143,166,189,0.7)';
+    ctx.fillStyle = 'rgba(128,128,120,0.92)';
     ctx.textAlign = 'left';
     ctx.fillText(`${mins} min ago`, padL, padT + plotH + 11);
     ctx.textAlign = 'right';
@@ -171,7 +171,7 @@ export class RamChart {
       const yc = yOf(c.close);
       ctx.strokeStyle = col;
       ctx.fillStyle = col;
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(Math.round(x) + 0.5, yh);
       ctx.lineTo(Math.round(x) + 0.5, yl);
@@ -207,7 +207,7 @@ export class RamChart {
     if (lastC) {
       const y = clamp(yOf(lastC.close), padT + 8, padT + plotH - 8);
       const label = `${(lastC.close / GB).toFixed(1)} GB`;
-      ctx.strokeStyle = 'rgba(255,255,255,0.38)';
+      ctx.strokeStyle = 'rgba(255,255,255,0.24)';
       ctx.setLineDash([1, 4]);
       ctx.beginPath();
       ctx.moveTo(padL, Math.round(y) + 0.5);
@@ -216,22 +216,21 @@ export class RamChart {
       ctx.setLineDash([]);
       ctx.font = mono(700, 11);
       const tw = ctx.measureText(label).width + 12;
-      ctx.fillStyle = lastC.close >= lastC.open ? UP : DOWN;
+      const tx = padL + plotW - tw - 4;
+      ctx.fillStyle = 'rgba(20,21,23,0.92)';
       ctx.beginPath();
-      ctx.roundRect(padL + plotW + 4, y - 10, tw, 20, 5);
+      ctx.roundRect(tx, y - 10, tw, 20, 2);
       ctx.fill();
-      ctx.fillStyle = '#04101a';
+      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = '#e6e4df';
       ctx.font = mono(700, 11);
       ctx.textAlign = 'left';
-      ctx.fillText(label, padL + plotW + 9, y + 0.5);
-      if (!this.reduced()) {
-        const pulse = 0.5 + 0.5 * Math.sin(now / 420);
-        const lx = xOf((lastC.t0 + lastC.t1) / 2);
-        ctx.fillStyle = `rgba(255,255,255,${(0.25 + 0.3 * pulse).toFixed(2)})`;
-        ctx.beginPath();
-        ctx.arc(lx, yOf(lastC.close), 4 + pulse * 3, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      ctx.fillText(label, tx + 6, y + 0.5);
+      const lx = xOf((lastC.t0 + lastC.t1) / 2);
+      ctx.fillStyle = this.reduced() ? 'rgba(230,228,223,0.78)' : `rgba(230,228,223,${(0.42 + 0.22 * Math.sin(now / 480)).toFixed(2)})`;
+      ctx.fillRect(lx - 2.5, yOf(lastC.close) - 2.5, 5, 5);
     }
   }
 

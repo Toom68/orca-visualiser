@@ -1,7 +1,7 @@
-import type { AgentNode, AgentState, BranchNode, FeedTag, VizEvent, VizState } from '../shared/contract';
+import type { AgentNode, AgentState, BranchNode, VizEvent, VizState } from '../shared/contract';
 import { TAU, angleDelta, clamp, damp, easeInOutCubic, easeOutBack, easeOutCubic, lerp } from './ease';
 import { mono, ui } from './fonts';
-import { ADDED_HEX, REMOVED_HEX, STALL_HEX, STATE_HEX, STATE_ORDER, TAG_HEX, TOOL_HEX } from './palette';
+import { ADDED_HEX, DIM_HEX, FAINT_HEX, PAPER_HEX, REMOVED_HEX, STALL_HEX, STATE_HEX, TOOL_HEX } from './palette';
 import { formatLines, modelLabel, monogram, taskLabel, truncate } from './format';
 import { SpriteCache, type TextSprite } from './sprites';
 
@@ -101,14 +101,17 @@ interface LabelItem {
 const MAX_PULSES = 64;
 const MAX_SPARKS = 220;
 const MAX_RECTS = 400;
-const PLANKTON = 70;
 
-const HUB_FILL = '#08121d';
-const NODE_FILL = '#07111b';
-const LABEL_MAIN = '#e6f0fa';
-const LABEL_DIM = '#8fa6bd';
-
-const wheelTagColor = (tag: FeedTag): string => TAG_HEX[tag] ?? TAG_HEX.SEND;
+const HUB_FILL = '#141517';
+const NODE_FILL = '#141517';
+const LABEL_MAIN = PAPER_HEX;
+const LABEL_DIM = DIM_HEX;
+const MESSAGE_HEX = PAPER_HEX;
+const PLATE = 'rgba(14,15,16,0.85)';
+const PLATE_STALL = 'rgba(255,92,31,0.16)';
+const LINE = 'rgba(255,255,255,0.07)';
+const LINE_STRONG = 'rgba(255,255,255,0.14)';
+const FIN_PATH = 'M3 20 C 9 18, 14 10, 17.6 2.6 C 18.8 10, 22.4 16, 29 20 Z';
 
 const stateRank = (n: AgentNode): number => (n.stall ? 0 : n.state === 'failed' ? 1 : n.state === 'working' ? 2 : n.state === 'waiting' ? 3 : n.state === 'idle' ? 4 : 5);
 
@@ -126,13 +129,11 @@ export class Wheel {
   private cy = 0;
   private R = 200;
   private bg: HTMLCanvasElement | null = null;
-  private sweep: HTMLCanvasElement | null = null;
   private epoch = 1;
 
   private rotW = 0;
   private rotB = 0;
   private rotS = 0;
-  private rotT = 0;
   private time = 0;
 
   private state: VizState | null = null;
@@ -141,8 +142,6 @@ export class Wheel {
   private hubState: AgentState = 'unknown';
   private hubLabel: Label = { a: null, b: null, c: null, d: null, epoch: 0 };
   private hubKey = '';
-  private stateCounts = new Float32Array(6);
-  private stateCountsTarget = new Float32Array(6);
 
   private workers = new Map<string, NodeView>();
   private satellites = new Map<string, NodeView>();
@@ -157,7 +156,6 @@ export class Wheel {
   private sparks: Spark[] = [];
   private rects = new Float32Array(MAX_RECTS * 4);
   private rectCount = 0;
-  private plankton = new Float32Array(PLANKTON * 4);
   private scratch = { x: 0, y: 0 };
   private scratch2 = { x: 0, y: 0 };
 
@@ -180,12 +178,6 @@ export class Wheel {
     }
     for (let i = 0; i < MAX_SPARKS; i++) {
       this.sparks.push({ active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, max: 1, color: '#fff', size: 8 });
-    }
-    for (let i = 0; i < PLANKTON; i++) {
-      this.plankton[i * 4] = Math.random();
-      this.plankton[i * 4 + 1] = Math.random();
-      this.plankton[i * 4 + 2] = 0.2 + Math.random() * 0.8;
-      this.plankton[i * 4 + 3] = Math.random() * TAU;
     }
   }
 
@@ -215,8 +207,6 @@ export class Wheel {
     this.hubKey = '';
     for (const p of this.pulses) p.active = false;
     for (const s of this.sparks) s.active = false;
-    this.stateCounts.fill(0);
-    this.stateCountsTarget.fill(0);
   }
 
   resize(cssW: number, cssH: number, backingW: number, backingH: number, insetL: number, insetR: number): void {
@@ -260,74 +250,33 @@ export class Wheel {
     const g = c.getContext('2d')!;
     g.scale(this.bs, this.bs);
     const { cx, cy, R } = this;
-    const glow = g.createRadialGradient(cx, cy, 0, cx, cy, R * 1.5);
-    glow.addColorStop(0, 'rgba(34, 96, 140, 0.34)');
-    glow.addColorStop(0.35, 'rgba(18, 58, 96, 0.18)');
-    glow.addColorStop(0.75, 'rgba(8, 26, 48, 0.07)');
-    glow.addColorStop(1, 'rgba(4, 10, 20, 0)');
-    g.fillStyle = glow;
+    g.fillStyle = '#0e0f10';
     g.fillRect(0, 0, this.cssW, this.cssH);
     g.lineWidth = 1;
     for (const [f, a] of [
-      [this.rw / R, 0.1],
-      [this.rs / R, 0.07],
-      [1.0, 0.1],
+      [this.rw / R, 0.08],
+      [this.rs / R, 0.055],
+      [1.0, 0.09],
       [1.17, 0.045],
     ] as const) {
-      g.strokeStyle = `rgba(120, 190, 235, ${a})`;
+      g.strokeStyle = `rgba(255,255,255,${a})`;
       g.beginPath();
       g.arc(cx, cy, R * f, 0, TAU);
       g.stroke();
     }
-    g.strokeStyle = 'rgba(120, 190, 235, 0.05)';
+    g.strokeStyle = 'rgba(255,255,255,0.035)';
     g.beginPath();
-    g.moveTo(cx - R * 1.17, cy);
-    g.lineTo(cx + R * 1.17, cy);
-    g.moveTo(cx, cy - R * 1.17);
-    g.lineTo(cx, cy + R * 1.17);
+    const ticks = 96;
+    for (let i = 0; i < ticks; i++) {
+      const a = (i / ticks) * TAU;
+      const long = i % 8 === 0;
+      const r0 = R * 1.13;
+      const r1 = R * (long ? 1.18 : 1.155);
+      g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+      g.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+    }
     g.stroke();
     this.bg = c;
-    this.buildSweep();
-  }
-
-  private buildSweep(): void {
-    this.sweep = null;
-    const probe = document.createElement('canvas').getContext('2d');
-    if (!probe || typeof probe.createConicGradient !== 'function') return;
-    const half = this.R * 1.04;
-    const c = document.createElement('canvas');
-    c.width = Math.ceil(half * 2 * this.bs);
-    c.height = c.width;
-    const g = c.getContext('2d')!;
-    g.scale(this.bs, this.bs);
-    g.translate(half, half);
-    const cone = g.createConicGradient(0, 0, 0);
-    cone.addColorStop(0, 'rgba(110, 200, 255, 0)');
-    cone.addColorStop(0.8, 'rgba(110, 200, 255, 0)');
-    cone.addColorStop(1, 'rgba(110, 200, 255, 0.13)');
-    g.fillStyle = cone;
-    g.beginPath();
-    g.arc(0, 0, this.R * 1.0, 0, TAU);
-    g.fill();
-    g.globalCompositeOperation = 'destination-in';
-    const mask = g.createRadialGradient(0, 0, this.hubR * 1.1, 0, 0, this.R);
-    mask.addColorStop(0, 'rgba(0,0,0,0)');
-    mask.addColorStop(0.35, 'rgba(0,0,0,1)');
-    mask.addColorStop(1, 'rgba(0,0,0,0.25)');
-    g.fillStyle = mask;
-    g.fillRect(-half, -half, half * 2, half * 2);
-    this.sweep = c;
-  }
-
-  private drawSweep(ctx: CanvasRenderingContext2D, t: number): void {
-    if (!this.sweep || this.reduced) return;
-    const half = this.R * 1.04;
-    ctx.save();
-    ctx.translate(this.cx, this.cy);
-    ctx.rotate((t / 1000) * 0.55);
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.drawImage(this.sweep, -half, -half, half * 2, half * 2);
-    ctx.restore();
   }
 
   /* ----------------------------------------------------------------- data */
@@ -353,9 +302,6 @@ export class Wheel {
     const hubState: AgentState = state.coordinator?.state ?? 'unknown';
     if (hubState !== this.hubState) this.hubFlash = 1;
     this.hubState = hubState;
-    this.stateCountsTarget.fill(0);
-    for (const w of workers) this.stateCountsTarget[STATE_ORDER.indexOf(w.state)]! += 1;
-
     const key = `${state.run?.id ?? ''}|${state.run?.objective ?? ''}|${state.coordinator?.model ?? ''}`;
     if (key !== this.hubKey) {
       this.hubKey = key;
@@ -510,7 +456,7 @@ export class Wheel {
       i++;
       switch (ev.type) {
         case 'message_sent':
-          if (ev.agentId && ev.targetId) this.spawnPulse(ev.agentId, ev.targetId, wheelTagColor(ev.tag), now + delay, false);
+          if (ev.agentId && ev.targetId) this.spawnPulse(ev.agentId, ev.targetId, MESSAGE_HEX, now + delay, false);
           break;
         case 'tool_call':
           if (ev.agentId) this.spawnSparks(ev.agentId, ev.toolKind ?? 'other');
@@ -551,7 +497,7 @@ export class Wheel {
       return;
     }
     b.flash = 1;
-    if (ev.agentId && this.workers.has(ev.agentId) && !this.reduced) this.spawnPulse(ev.agentId, b.id, TAG_HEX.COMMIT, at, true);
+    if (ev.agentId && this.workers.has(ev.agentId) && !this.reduced) this.spawnPulse(ev.agentId, b.id, MESSAGE_HEX, at, true);
   }
 
   private spawnPulse(fromId: string, toId: string, color: string, at: number, toBranch: boolean): void {
@@ -614,16 +560,7 @@ export class Wheel {
     if (this.bg) ctx.drawImage(this.bg, 0, 0);
     ctx.setTransform(this.bs, 0, 0, this.bs, 0, 0);
 
-    if (!this.reduced) {
-      this.rotW += dt * 0.036;
-      this.rotB -= dt * 0.024;
-      this.rotS += dt * 0.05;
-      this.rotT += dt * 0.012;
-    }
-
     this.update(dt, timeMs);
-    this.drawPlankton(ctx, timeMs);
-    this.drawSweep(ctx, timeMs);
     this.drawTrack(ctx);
     this.drawBranchArcs(ctx);
     this.drawLinks(ctx);
@@ -642,10 +579,6 @@ export class Wheel {
     const nS = this.satelliteOrder.length;
     this.hubAppear = Math.min(1, this.hubAppear + dt * 1.6);
     this.hubFlash = Math.max(0, this.hubFlash - dt * 1.5);
-    for (let i = 0; i < 6; i++) {
-      this.stateCounts[i] = damp(this.stateCounts[i]!, this.stateCountsTarget[i]!, 5, dt);
-    }
-
     const settle = (v: NodeView, index: number, count: number, ringR: number): void => {
       if (v.delay > 0) {
         v.delay -= dt;
@@ -720,56 +653,19 @@ export class Wheel {
 
   /* -------------------------------------------------------------- drawing */
 
-  private drawPlankton(ctx: CanvasRenderingContext2D, t: number): void {
-    if (this.reduced) return;
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.fillStyle = 'rgba(150, 215, 255, 0.5)';
-    const w = this.cssW;
-    const h = this.cssH;
-    for (let i = 0; i < PLANKTON; i++) {
-      const bx = this.plankton[i * 4]!;
-      const by = this.plankton[i * 4 + 1]!;
-      const sz = this.plankton[i * 4 + 2]!;
-      const ph = this.plankton[i * 4 + 3]!;
-      const y = (((by - t * 0.000006 * (0.4 + sz)) % 1) + 1) % 1;
-      const x = bx + Math.sin(t * 0.0003 + ph) * 0.008;
-      ctx.globalAlpha = (0.1 + 0.28 * sz) * (0.55 + 0.45 * Math.sin(t * 0.0011 + ph));
-      ctx.fillRect(x * w, y * h, 1 + sz * 1.1, 1 + sz * 1.1);
-    }
-    ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = 'source-over';
-  }
-
   private drawTrack(ctx: CanvasRenderingContext2D): void {
     const { cx, cy, R } = this;
     ctx.lineCap = 'butt';
-    ctx.strokeStyle = 'rgba(150, 215, 255, 0.28)';
-    ctx.lineWidth = 1.2;
-    ctx.setLineDash([1.2, 9]);
-    ctx.lineDashOffset = -this.rotB * R * 0.8;
-    ctx.beginPath();
-    ctx.arc(cx, cy, R + 7, 0, TAU);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    // Outer tick crown, counter-rotating.
-    ctx.strokeStyle = 'rgba(150, 215, 255, 0.22)';
+    ctx.strokeStyle = LINE;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    const ticks = 96;
-    for (let i = 0; i < ticks; i++) {
-      const a = (i / ticks) * TAU + this.rotT;
-      const long = i % 8 === 0;
-      const r0 = R * 1.14;
-      const r1 = R * (long ? 1.19 : 1.165);
-      ctx.moveTo(this.cx + Math.cos(a) * r0, this.cy + Math.sin(a) * r0);
-      ctx.lineTo(this.cx + Math.cos(a) * r1, this.cy + Math.sin(a) * r1);
-    }
+    ctx.arc(cx, cy, R + 7, 0, TAU);
     ctx.stroke();
   }
 
   private drawBranchArcs(ctx: CanvasRenderingContext2D): void {
     const { cx, cy, R } = this;
-    ctx.lineCap = 'round';
+    ctx.lineCap = 'butt';
     for (const b of this.branches.values()) {
       const a = b.angle + this.rotB;
       b.screenAngle = a;
@@ -785,39 +681,46 @@ export class Wheel {
       const a0 = a - w / 2;
       const a1 = a + w / 2;
       const split = a0 + (a1 - a0) * fa;
-      ctx.globalAlpha = b.appear;
-      // Underlay.
-      ctx.lineWidth = 9 + b.flash * 8;
-      ctx.strokeStyle = known ? 'rgba(78,227,138,0.10)' : 'rgba(143,166,189,0.10)';
+
+      ctx.globalAlpha = b.appear * (known ? 0.3 + b.flash * 0.42 : 0.2);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = PAPER_HEX;
       ctx.beginPath();
       ctx.arc(cx, cy, R, a0, a1);
       ctx.stroke();
-      ctx.lineWidth = 4.4;
-      if (!known) {
-        ctx.strokeStyle = 'rgba(143,166,189,0.7)';
-        ctx.beginPath();
-        ctx.arc(cx, cy, R, a0, a1);
-        ctx.stroke();
-      } else {
-        ctx.strokeStyle = ADDED_HEX;
-        ctx.beginPath();
-        ctx.arc(cx, cy, R, a0, split);
-        ctx.stroke();
-        if (fa < 0.999) {
-          ctx.strokeStyle = REMOVED_HEX;
+
+      if (known && total > 0) {
+        const tickCount = (n: number, span: number): number => {
+          const byMagnitude = clamp(Math.ceil(Math.log10(n + 1) * 2), 1, 6);
+          const byRoom = Math.max(1, Math.floor(span / 0.026));
+          return Math.min(byMagnitude, byRoom);
+        };
+        const drawTicks = (n: number, color: string, from: number, to: number): void => {
+          const span = to - from;
+          if (n <= 0 || span <= 0.012) return;
+          const count = tickCount(n, span);
+          ctx.strokeStyle = color;
+          ctx.globalAlpha = b.appear * 0.78;
+          ctx.lineWidth = 1.2;
           ctx.beginPath();
-          ctx.arc(cx, cy, R, split, a1);
+          for (let i = 0; i < count; i++) {
+            const k = count === 1 ? 0.5 : i / (count - 1);
+            const aa = from + span * (0.14 + 0.72 * k);
+            const r0 = R - 3.5;
+            const r1 = R + 3.5;
+            ctx.moveTo(cx + Math.cos(aa) * r0, cy + Math.sin(aa) * r0);
+            ctx.lineTo(cx + Math.cos(aa) * r1, cy + Math.sin(aa) * r1);
+          }
           ctx.stroke();
-        }
+        };
+        drawTicks(add, ADDED_HEX, a0, split);
+        drawTicks(rem, REMOVED_HEX, split, a1);
       }
+
       if (b.flash > 0.02) {
-        const g = this.sprites.glow('#ffffff', 70);
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = b.flash * 0.9;
-        ctx.drawImage(g, b.x - 35, b.y - 35, 70, 70);
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.lineWidth = 5.2;
-        ctx.strokeStyle = `rgba(255,255,255,${(b.flash * 0.85).toFixed(2)})`;
+        ctx.globalAlpha = b.appear * b.flash * 0.65;
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = PAPER_HEX;
         ctx.beginPath();
         ctx.arc(cx, cy, R, a0, a1);
         ctx.stroke();
@@ -829,8 +732,8 @@ export class Wheel {
   private drawLinks(ctx: CanvasRenderingContext2D): void {
     const cx = this.cx;
     const cy = this.cy;
-    ctx.lineCap = 'round';
-    ctx.lineWidth = 1.7;
+    ctx.lineCap = 'butt';
+    ctx.lineWidth = 1;
     const hubEdge = this.hubR + 6;
     for (const v of this.workers.values()) {
       this.place(v, this.rotW);
@@ -844,13 +747,12 @@ export class Wheel {
       const y0 = cy + uy * hubEdge;
       const x1 = v.x - ux * (v.r + 3);
       const y1 = v.y - uy * (v.r + 3);
-      const flowing = v.to === 'working' || v.from === 'working';
-      const speed = this.reduced ? 0 : v.to === 'working' ? 22 : v.to === 'waiting' ? 8 : 0;
+      const speed = this.reduced ? 0 : v.to === 'working' ? 18 : 0;
       ctx.setLineDash(v.to === 'done' ? [] : v.to === 'unknown' ? [1, 10] : [1.5, 7.5]);
       ctx.lineDashOffset = (this.time / 1000) * speed + v.linkOffset;
-      const stateAlpha = v.to === 'working' ? 0.78 : v.to === 'waiting' ? 0.6 : v.to === 'failed' ? 0.7 : v.to === 'done' ? 0.28 : 0.3;
-      ctx.strokeStyle = STATE_HEX[v.to];
-      ctx.globalAlpha = stateAlpha * v.alpha * (flowing ? 1 : 0.9) * (v.to === 'done' ? 1 : 1);
+      const stateAlpha = v.to === 'working' ? 0.58 : v.to === 'waiting' ? 0.34 : v.to === 'failed' ? 0.32 : v.to === 'done' ? 0.2 : 0.24;
+      ctx.strokeStyle = PAPER_HEX;
+      ctx.globalAlpha = stateAlpha * v.alpha;
       ctx.beginPath();
       ctx.moveTo(x0, y0);
       ctx.lineTo(x1, y1);
@@ -864,21 +766,19 @@ export class Wheel {
     for (const v of this.satellites.values()) {
       this.place(v, this.rotS);
       if (v.alpha <= 0.02) continue;
-      const hex = STATE_HEX[v.to];
-      ctx.globalAlpha = v.alpha * 0.75;
+      ctx.globalAlpha = v.alpha * 0.78;
       ctx.fillStyle = NODE_FILL;
       ctx.beginPath();
       ctx.arc(v.x, v.y, v.r, 0, TAU);
       ctx.fill();
-      ctx.lineWidth = 1.6;
-      ctx.strokeStyle = hex;
-      ctx.setLineDash(v.to === 'working' ? [] : [2, 3]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = v.to === 'working' ? 'rgba(230,228,223,0.72)' : 'rgba(230,228,223,0.28)';
       ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = hex;
+      ctx.fillStyle = v.to === 'working' ? 'rgba(230,228,223,0.68)' : 'rgba(230,228,223,0.24)';
       ctx.beginPath();
-      ctx.arc(v.x, v.y, v.r * 0.32, 0, TAU);
+      ctx.arc(v.x, v.y, Math.max(1.2, v.r * 0.22), 0, TAU);
       ctx.fill();
+      this.drawStateMark(ctx, v.x, v.y, v.r, v.to, v.alpha);
     }
     ctx.globalAlpha = 1;
   }
@@ -888,39 +788,22 @@ export class Wheel {
     for (const v of this.workers.values()) {
       if (v.alpha <= 0.02) continue;
       const { x, y, r } = v;
-      const hexTo = STATE_HEX[v.to];
-      const hexFrom = STATE_HEX[v.from];
-      const pulse = v.to === 'working' ? 0.5 + 0.5 * Math.sin(t * 2.4 + v.phase) : v.to === 'waiting' ? 0.5 + 0.5 * Math.sin(t * 1.3 + v.phase) : 0.35;
-      // Glow.
-      ctx.globalCompositeOperation = 'lighter';
-      const gsize = r * 4.4;
-      if (v.mix < 1) {
-        ctx.globalAlpha = (1 - v.mix) * v.alpha * (0.22 + 0.18 * pulse + v.flash * 0.4);
-        ctx.drawImage(this.sprites.glow(hexFrom, 120), x - gsize / 2, y - gsize / 2, gsize, gsize);
-      }
-      ctx.globalAlpha = v.mix * v.alpha * (0.3 + 0.26 * pulse + v.flash * 0.5);
-      ctx.drawImage(this.sprites.glow(hexTo, 120), x - gsize / 2, y - gsize / 2, gsize, gsize);
-      ctx.globalCompositeOperation = 'source-over';
-      // Disc.
       ctx.globalAlpha = v.alpha;
       ctx.fillStyle = NODE_FILL;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, TAU);
       ctx.fill();
-      // Ring (state specific texture: shape cue beyond colour).
       this.strokeStateRing(ctx, v, v.to, v.mix * v.alpha, t);
       if (v.mix < 1) this.strokeStateRing(ctx, v, v.from, (1 - v.mix) * v.alpha, t);
-      // Monogram.
       if (v.monoEpoch !== this.epoch || !v.mono) {
-        v.mono = this.sprites.text(monogram(v.data), { font: ui(700, Math.round(Math.max(9, r * 0.82))), color: '#eaf6ff', align: 'center' });
+        v.mono = this.sprites.text(monogram(v.data), { font: ui(650, Math.round(Math.max(9, r * 0.78))), color: PAPER_HEX, align: 'center' });
         v.monoEpoch = this.epoch;
       }
       const m = v.mono;
-      ctx.globalAlpha = v.alpha * (v.to === 'done' || v.to === 'idle' || v.to === 'unknown' ? 0.82 : 1);
+      ctx.globalAlpha = v.alpha * (v.to === 'done' || v.to === 'idle' || v.to === 'unknown' ? 0.58 : 0.92);
       ctx.drawImage(m.canvas, x - m.w / 2, y - m.h / 2, m.w, m.h);
-      // Badge.
-      this.drawBadge(ctx, v, v.to, v.mix * v.alpha, t);
-      if (v.mix < 1) this.drawBadge(ctx, v, v.from, (1 - v.mix) * v.alpha, t);
+      this.drawStateMark(ctx, x, y, r, v.to, v.mix * v.alpha);
+      if (v.mix < 1) this.drawStateMark(ctx, x, y, r, v.from, (1 - v.mix) * v.alpha);
     }
     ctx.globalAlpha = 1;
   }
@@ -929,55 +812,51 @@ export class Wheel {
     if (alpha <= 0.01) return;
     const { x, y, r } = v;
     ctx.globalAlpha = alpha;
-    ctx.strokeStyle = STATE_HEX[state];
-    ctx.lineCap = 'round';
+    ctx.strokeStyle = PAPER_HEX;
+    ctx.lineCap = 'butt';
     switch (state) {
       case 'working': {
-        ctx.lineWidth = 1.6;
-        ctx.setLineDash([]);
-        ctx.globalAlpha = alpha * 0.55;
+        ctx.lineWidth = 1;
+        ctx.globalAlpha = alpha * 0.32;
         ctx.beginPath();
         ctx.arc(x, y, r, 0, TAU);
         ctx.stroke();
-        ctx.globalAlpha = alpha;
-        ctx.lineWidth = 3;
-        const a = this.reduced ? 0 : t * 2.6 + v.phase;
+        ctx.globalAlpha = alpha * 0.9;
+        ctx.lineWidth = 1.4;
+        const a = this.reduced ? -Math.PI / 2 : t * 2.2 + v.phase;
         ctx.beginPath();
-        ctx.arc(x, y, r, a, a + 1.9);
+        ctx.arc(x, y, r, a, a + (this.reduced ? TAU : 1.65));
         ctx.stroke();
         break;
       }
       case 'waiting': {
-        ctx.lineWidth = 2.6;
-        ctx.setLineDash([r * 0.9, r * 0.52]);
-        ctx.lineDashOffset = this.reduced ? 0 : -t * 7;
+        ctx.lineWidth = 1.2;
+        ctx.globalAlpha = alpha * 0.42;
+        ctx.setLineDash([r * 0.55, r * 0.36]);
         ctx.beginPath();
         ctx.arc(x, y, r, 0, TAU);
         ctx.stroke();
         break;
       }
       case 'done': {
-        ctx.lineWidth = 3;
-        ctx.setLineDash([]);
+        ctx.lineWidth = 1;
+        ctx.globalAlpha = alpha * 0.24;
         ctx.beginPath();
         ctx.arc(x, y, r, 0, TAU);
         ctx.stroke();
         break;
       }
       case 'failed': {
-        ctx.lineWidth = 3;
-        ctx.setLineDash([]);
+        ctx.lineWidth = 1.2;
+        ctx.globalAlpha = alpha * 0.36;
         ctx.beginPath();
         ctx.arc(x, y, r, 0, TAU);
-        ctx.stroke();
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.arc(x, y, r + 4, 0, TAU);
         ctx.stroke();
         break;
       }
       case 'idle': {
-        ctx.lineWidth = 1.8;
+        ctx.lineWidth = 1;
+        ctx.globalAlpha = alpha * 0.22;
         ctx.setLineDash([2.5, 4]);
         ctx.beginPath();
         ctx.arc(x, y, r, 0, TAU);
@@ -985,7 +864,8 @@ export class Wheel {
         break;
       }
       default: {
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 1;
+        ctx.globalAlpha = alpha * 0.2;
         ctx.setLineDash([1, 5]);
         ctx.beginPath();
         ctx.arc(x, y, r, 0, TAU);
@@ -995,72 +875,53 @@ export class Wheel {
     ctx.setLineDash([]);
   }
 
-  private drawBadge(ctx: CanvasRenderingContext2D, v: NodeView, state: AgentState, alpha: number, t: number): void {
-    if (alpha <= 0.01) return;
-    const br = Math.max(4.6, v.r * 0.36);
-    const bx = v.x + v.r * 0.74;
-    const by = v.y + v.r * 0.74;
+  private drawStateMark(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, state: AgentState, alpha: number): void {
+    if (alpha <= 0.01 || state === 'working') return;
+    const br = clamp(r * 0.2, 2.4, 4.8);
+    const bx = x + r * 0.72;
+    const by = y + r * 0.72;
     ctx.globalAlpha = alpha;
-    ctx.fillStyle = '#050b12';
+    ctx.fillStyle = '#0e0f10';
     ctx.beginPath();
-    ctx.arc(bx, by, br + 1.6, 0, TAU);
+    ctx.arc(bx, by, br + 1.8, 0, TAU);
     ctx.fill();
+    ctx.strokeStyle = STATE_HEX[state];
     ctx.fillStyle = STATE_HEX[state];
-    ctx.beginPath();
-    ctx.arc(bx, by, br, 0, TAU);
-    ctx.fill();
-    ctx.strokeStyle = '#04101a';
-    ctx.lineWidth = Math.max(1.3, br * 0.24);
+    ctx.lineWidth = Math.max(1.1, br * 0.34);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
-    const k = br * 0.5;
     switch (state) {
       case 'done':
-        ctx.moveTo(bx - k * 0.95, by + k * 0.05);
-        ctx.lineTo(bx - k * 0.22, by + k * 0.72);
-        ctx.lineTo(bx + k * 1.0, by - k * 0.65);
+        ctx.arc(bx, by, br * 0.78, 0, TAU);
+        ctx.fill();
         break;
       case 'failed':
-        ctx.moveTo(bx - k * 0.78, by - k * 0.78);
-        ctx.lineTo(bx + k * 0.78, by + k * 0.78);
-        ctx.moveTo(bx + k * 0.78, by - k * 0.78);
-        ctx.lineTo(bx - k * 0.78, by + k * 0.78);
+        ctx.moveTo(bx - br * 0.72, by - br * 0.72);
+        ctx.lineTo(bx + br * 0.72, by + br * 0.72);
+        ctx.moveTo(bx + br * 0.72, by - br * 0.72);
+        ctx.lineTo(bx - br * 0.72, by + br * 0.72);
+        ctx.stroke();
+        break;
+      case 'waiting':
+        ctx.moveTo(bx, by - br);
+        ctx.lineTo(bx + br, by);
+        ctx.lineTo(bx, by + br);
+        ctx.lineTo(bx - br, by);
+        ctx.closePath();
+        ctx.fill();
         break;
       case 'idle':
-        ctx.moveTo(bx - k * 0.42, by - k * 0.8);
-        ctx.lineTo(bx - k * 0.42, by + k * 0.8);
-        ctx.moveTo(bx + k * 0.42, by - k * 0.8);
-        ctx.lineTo(bx + k * 0.42, by + k * 0.8);
-        break;
-      case 'waiting': {
-        // Hourglass.
-        ctx.moveTo(bx - k * 0.72, by - k * 0.82);
-        ctx.lineTo(bx + k * 0.72, by - k * 0.82);
-        ctx.lineTo(bx - k * 0.72, by + k * 0.82);
-        ctx.lineTo(bx + k * 0.72, by + k * 0.82);
-        ctx.closePath();
-        break;
-      }
-      case 'working': {
-        const a = this.reduced ? 0 : t * 4.5 + v.phase;
-        ctx.arc(bx, by, k * 0.8, a, a + 4.2);
-        break;
-      }
+      case 'unknown':
       default:
-        ctx.moveTo(bx - k * 0.48, by - k * 0.5);
-        ctx.quadraticCurveTo(bx - k * 0.4, by - k * 1.0, bx + k * 0.05, by - k * 0.92);
-        ctx.quadraticCurveTo(bx + k * 0.66, by - k * 0.8, bx + k * 0.42, by - k * 0.18);
-        ctx.lineTo(bx, by + k * 0.14);
-        ctx.moveTo(bx, by + k * 0.72);
-        ctx.lineTo(bx, by + k * 0.74);
+        ctx.arc(bx, by, br * 0.58, 0, TAU);
+        ctx.stroke();
+        break;
     }
-    ctx.stroke();
   }
 
   private drawHub(ctx: CanvasRenderingContext2D, t: number): void {
     const { cx, cy, hubR } = this;
-    const run = this.state?.run ?? null;
     const coord = this.state?.coordinator ?? null;
     const idle = !coord;
     const appear = easeOutCubic(this.hubAppear);
@@ -1068,98 +929,56 @@ export class Wheel {
     const R = hubR * (0.84 + 0.16 * appear);
     ctx.globalAlpha = appear;
 
-    // Glow.
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = appear * (idle ? 0.2 : 0.32 + 0.1 * Math.sin(sec * 1.4) + this.hubFlash * 0.4);
-    const gs = R * 4.6;
-    ctx.drawImage(this.sprites.glow('#4fb8ff', 200), cx - gs / 2, cy - gs / 2, gs, gs);
-    ctx.globalCompositeOperation = 'source-over';
+    // Flat disc with a crisp rim.
     ctx.globalAlpha = appear;
-
-    // State donut.
-    const total = this.stateCounts.reduce((a, b) => a + b, 0);
-    const dr = R + 12;
-    ctx.lineWidth = 4;
-    ctx.lineCap = 'butt';
-    if (total > 0.05) {
-      const gap = 0.05;
-      let a = -Math.PI / 2 + this.rotT * 0.5;
-      for (let i = 0; i < STATE_ORDER.length; i++) {
-        const frac = this.stateCounts[i]! / total;
-        if (frac < 0.003) continue;
-        const span = frac * TAU;
-        ctx.strokeStyle = STATE_HEX[STATE_ORDER[i]!];
-        ctx.beginPath();
-        ctx.arc(cx, cy, dr, a + gap / 2, Math.max(a + gap / 2 + 0.01, a + span - gap / 2));
-        ctx.stroke();
-        a += span;
-      }
-    } else {
-      ctx.strokeStyle = 'rgba(150,215,255,0.16)';
-      ctx.beginPath();
-      ctx.arc(cx, cy, dr, 0, TAU);
-      ctx.stroke();
-    }
-
-    // Rotating dashed halos.
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(180, 225, 255, 0.28)';
-    ctx.setLineDash([2, 9]);
-    ctx.lineDashOffset = -sec * (this.reduced ? 0 : 6);
-    ctx.beginPath();
-    ctx.arc(cx, cy, R + 24, 0, TAU);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Disc.
-    const grad = ctx.createRadialGradient(cx - R * 0.3, cy - R * 0.4, R * 0.1, cx, cy, R);
-    grad.addColorStop(0, '#12293f');
-    grad.addColorStop(1, HUB_FILL);
-    ctx.fillStyle = grad;
+    ctx.fillStyle = HUB_FILL;
     ctx.beginPath();
     ctx.arc(cx, cy, R, 0, TAU);
     ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = idle ? 'rgba(180,225,255,0.45)' : 'rgba(225,244,255,0.9)';
-    ctx.stroke();
     ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(120,190,235,0.25)';
+    ctx.strokeStyle = idle ? LINE_STRONG : 'rgba(230,228,223,0.58)';
+    ctx.stroke();
+    ctx.strokeStyle = LINE;
     ctx.beginPath();
     ctx.arc(cx, cy, R - 6, 0, TAU);
     ctx.stroke();
 
-    // Radar sweep arc.
-    if (!this.reduced && !idle) {
-      const sa = sec * 0.9;
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = 'rgba(140,215,255,0.55)';
+    // One quiet travelling hairline: the motion budget is spent on signs of life.
+    if (!idle) {
+      const sa = this.reduced ? -Math.PI / 2 : sec * 0.55;
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(230,228,223,0.34)';
       ctx.beginPath();
-      ctx.arc(cx, cy, R - 6, sa, sa + 0.7);
+      ctx.arc(cx, cy, R - 6, sa, sa + 0.62);
+      ctx.stroke();
+    }
+    if (this.hubFlash > 0.02) {
+      ctx.globalAlpha = appear * this.hubFlash * 0.7;
+      ctx.strokeStyle = PAPER_HEX;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R + 2, 0, TAU);
       ctx.stroke();
     }
 
-    // Glyph: a dorsal fin cutting a ring of water.
-    const gy = cy - R * 0.46;
-    const gk = R * 0.34;
+    // Glyph: the product fin mark, small and flat so the hub stays typographic.
+    const gs = Math.max(0.55, R / 92);
+    const gw = 32 * gs;
+    const gy = cy - R * 0.52;
     ctx.save();
-    ctx.translate(cx, gy);
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = idle ? 'rgba(200,230,255,0.5)' : 'rgba(230,246,255,0.95)';
-    ctx.fillStyle = idle ? 'rgba(200,230,255,0.28)' : 'rgba(235,248,255,0.92)';
+    ctx.translate(cx - gw / 2, gy);
+    ctx.scale(gs, gs);
+    ctx.fillStyle = idle ? 'rgba(230,228,223,0.28)' : 'rgba(230,228,223,0.86)';
+    ctx.fill(new Path2D(FIN_PATH));
+    ctx.strokeStyle = idle ? 'rgba(230,228,223,0.34)' : 'rgba(230,228,223,0.58)';
+    ctx.lineWidth = 1.3 / gs;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(-gk * 0.95, gk * 0.7);
-    ctx.bezierCurveTo(-gk * 0.5, gk * 0.5, -gk * 0.1, -gk * 0.3, gk * 0.18, -gk * 1.0);
-    ctx.bezierCurveTo(gk * 0.3, -gk * 0.3, gk * 0.62, gk * 0.35, gk * 0.98, gk * 0.7);
-    ctx.closePath();
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(-gk * 1.2, gk * 0.95);
-    ctx.quadraticCurveTo(-gk * 0.6, gk * 0.7, 0, gk * 0.95);
-    ctx.quadraticCurveTo(gk * 0.6, gk * 1.2, gk * 1.2, gk * 0.95);
+    ctx.moveTo(1, 22.4);
+    ctx.quadraticCurveTo(8, 20, 16, 22.4);
+    ctx.quadraticCurveTo(24, 24.8, 31, 22.4);
     ctx.stroke();
     ctx.restore();
 
-    // Text.
     this.drawHubText(ctx, R, idle, appear);
     ctx.globalAlpha = 1;
   }
@@ -1167,25 +986,27 @@ export class Wheel {
   private drawHubText(ctx: CanvasRenderingContext2D, R: number, idle: boolean, appear: number): void {
     const hl = this.hubLabel;
     if (hl.epoch !== this.epoch) {
-      const fs = clamp(Math.round(R * 0.155), 9, 20);
+      const fs = clamp(Math.round(R * 0.135), 9, 16);
       const w = R * 1.62;
       const run = this.state?.run ?? null;
       const coord = this.state?.coordinator ?? null;
       if (idle) {
-        hl.a = this.sprites.text('Waiting for an Orca run', { font: ui(600, fs), color: '#9fb6cc', align: 'center', maxWidth: w, maxLines: 3 });
+        hl.a = this.sprites.text('Waiting for an Orca run', { font: ui(550, fs), color: DIM_HEX, align: 'center', maxWidth: w, maxLines: 3 });
         hl.b = null;
         hl.c = null;
       } else {
-        hl.a = this.sprites.text(run?.objective ?? coord?.title ?? 'Coordinator', { font: ui(650, fs), color: '#f2f9ff', align: 'center', maxWidth: w, maxLines: 3 });
-        hl.b = coord?.model ? this.sprites.text(coord.model, { font: mono(500, Math.max(8, Math.round(fs * 0.7))), color: '#7fd0ff', align: 'center', maxWidth: w }) : null;
-        hl.c = run ? this.sprites.text(run.id, { font: mono(500, Math.max(8, Math.round(fs * 0.62))), color: '#6f87a0', align: 'center', maxWidth: w }) : null;
+        hl.a = this.sprites.text(run?.objective ?? coord?.title ?? 'Coordinator', { font: ui(600, fs), color: PAPER_HEX, align: 'center', maxWidth: w, maxLines: 2 });
+        hl.b = coord?.model ? this.sprites.text(coord.model, { font: ui(500, Math.max(8, Math.round(fs * 0.7))), color: DIM_HEX, align: 'center', maxWidth: w }) : null;
+        hl.c = run ? this.sprites.text(run.id, { font: mono(500, Math.max(8, Math.round(fs * 0.62))), color: FAINT_HEX, align: 'center', maxWidth: w }) : null;
       }
       hl.epoch = this.epoch;
     }
     const { cx, cy } = this;
-    let y = cy - R * 0.1;
     ctx.globalAlpha = appear;
     const a = hl.a;
+    const showC = hl.c && R > 52;
+    const total = (a?.h ?? 0) + (hl.b?.h ?? 0) + (showC ? hl.c!.h : 0);
+    let y = cy + R * 0.18 - total / 2;
     if (a) {
       ctx.drawImage(a.canvas, cx - a.w / 2, y, a.w, a.h);
       y += a.h;
@@ -1194,8 +1015,8 @@ export class Wheel {
       ctx.drawImage(hl.b.canvas, cx - hl.b.w / 2, y + 1, hl.b.w, hl.b.h);
       y += hl.b.h;
     }
-    if (hl.c && y < cy + R - 8) {
-      ctx.drawImage(hl.c.canvas, cx - hl.c.w / 2, y + 1, hl.c.w, hl.c.h);
+    if (showC) {
+      ctx.drawImage(hl.c!.canvas, cx - hl.c!.w / 2, y + 1, hl.c!.w, hl.c!.h);
     }
   }
 
@@ -1218,7 +1039,6 @@ export class Wheel {
   private drawPulses(ctx: CanvasRenderingContext2D, now: number): void {
     const a = this.scratch;
     const b = this.scratch2;
-    ctx.globalCompositeOperation = 'lighter';
     for (const p of this.pulses) {
       if (!p.active) continue;
       const age = now - p.t0;
@@ -1263,9 +1083,9 @@ export class Wheel {
       if (this.reduced) {
         // No travelling: highlight the link and the receiver with a fade.
         const f = clamp(1 - k, 0, 1);
-        ctx.globalAlpha = f * 0.9;
+        ctx.globalAlpha = f * 0.72;
         ctx.strokeStyle = p.color;
-        ctx.lineWidth = 2.4;
+        ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(sx, sy);
         if (p.curved) ctx.quadraticCurveTo(qx, qy, ex, ey);
@@ -1278,10 +1098,10 @@ export class Wheel {
       if (k <= 1) {
         // Lit part of the line behind the head.
         const tail = Math.max(0, e - 0.22);
-        ctx.globalAlpha = 0.5 * (1 - 0.5 * e);
+        ctx.globalAlpha = 0.44 * (1 - 0.5 * e);
         ctx.strokeStyle = p.color;
-        ctx.lineWidth = 2.2;
-        ctx.lineCap = 'round';
+        ctx.lineWidth = 1;
+        ctx.lineCap = 'butt';
         ctx.beginPath();
         const steps = p.curved ? 8 : 1;
         for (let i = 0; i <= steps; i++) {
@@ -1292,9 +1112,9 @@ export class Wheel {
         }
         ctx.stroke();
         const head = this.pathPoint(sx, sy, qx, qy, ex, ey, e, p.curved);
-        ctx.globalAlpha = 1;
-        ctx.drawImage(this.sprites.glow(p.color, 56), head[0]! - 14, head[1]! - 14, 28, 28);
-        ctx.drawImage(this.sprites.glow('#ffffff', 28), head[0]! - 5, head[1]! - 5, 10, 10);
+        ctx.globalAlpha = 0.95;
+        ctx.fillStyle = p.color;
+        ctx.fillRect(head[0]! - 2.5, head[1]! - 2.5, 5, 5);
       } else {
         // Arrival burst.
         const f = (k - 1) / 0.35;
@@ -1331,7 +1151,6 @@ export class Wheel {
   }
 
   private drawSparks(ctx: CanvasRenderingContext2D, dt: number): void {
-    ctx.globalCompositeOperation = 'lighter';
     for (const s of this.sparks) {
       if (!s.active) continue;
       s.life += dt;
@@ -1345,12 +1164,12 @@ export class Wheel {
       s.vx *= drag;
       s.vy *= drag;
       const f = 1 - s.life / s.max;
-      ctx.globalAlpha = f * f;
-      const sz = s.size * (0.6 + 0.4 * f);
-      ctx.drawImage(this.sprites.glow(s.color, 24), s.x - sz / 2, s.y - sz / 2, sz, sz);
+      ctx.globalAlpha = f * f * 0.72;
+      const sz = Math.max(2, s.size * 0.22 * (0.6 + 0.4 * f));
+      ctx.fillStyle = s.color;
+      ctx.fillRect(s.x - sz / 2, s.y - sz / 2, sz, sz);
     }
     ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = 'source-over';
   }
 
   private drawStallRings(ctx: CanvasRenderingContext2D, now: number): void {
@@ -1359,40 +1178,30 @@ export class Wheel {
       if (v.stall < 0.02) continue;
       const { x, y, r } = v;
       ctx.globalAlpha = v.stall * v.alpha;
-      // Steady hazard ring.
+      // Steady hot rim: the only saturated object in the system.
       ctx.strokeStyle = STALL_HEX;
-      ctx.lineWidth = 3.2;
-      ctx.setLineDash([r * 0.55, r * 0.28]);
-      ctx.lineDashOffset = this.reduced ? 0 : t * 14;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.arc(x, y, r + 7, 0, TAU);
+      ctx.arc(x, y, r + 5, 0, TAU);
       ctx.stroke();
-      ctx.setLineDash([]);
-      // Expanding warning waves.
-      ctx.globalCompositeOperation = 'lighter';
+      // One crisp expanding ring keeps the alarm kinetic without bloom.
       if (this.reduced) {
-        ctx.globalAlpha = v.stall * v.alpha * 0.8;
-        const s = r * 4.2;
-        ctx.drawImage(this.sprites.ring(STALL_HEX, 128, 2.6), x - s / 2, y - s / 2, s, s);
+        ctx.globalAlpha = v.stall * v.alpha * 0.72;
+        const s = r * 3.6;
+        ctx.drawImage(this.sprites.ring(STALL_HEX, 128, 2), x - s / 2, y - s / 2, s, s);
       } else {
-        for (let i = 0; i < 2; i++) {
-          const f = (t * 0.8 + i * 0.5) % 1;
-          const s = r * (2.6 + f * 3.2);
-          ctx.globalAlpha = v.stall * v.alpha * (1 - f) * 0.95;
-          ctx.drawImage(this.sprites.ring(STALL_HEX, 128, 2.6), x - s / 2, y - s / 2, s, s);
-        }
-        const g = r * 5;
-        ctx.globalAlpha = v.stall * v.alpha * (0.22 + 0.16 * Math.sin(t * 5));
-        ctx.drawImage(this.sprites.glow(STALL_HEX, 160), x - g / 2, y - g / 2, g, g);
+        const f = (t * 0.72) % 1;
+        const s = r * (2.4 + f * 2.6);
+        ctx.globalAlpha = v.stall * v.alpha * (1 - f) * 0.8;
+        ctx.drawImage(this.sprites.ring(STALL_HEX, 128, 2), x - s / 2, y - s / 2, s, s);
       }
-      ctx.globalCompositeOperation = 'source-over';
       // Hazard badge, top-left of the node.
       const bx = x - r * 0.78;
       const by = y - r * 0.78;
       const bk = Math.max(6, r * 0.42);
       ctx.globalAlpha = v.stall * v.alpha;
       ctx.fillStyle = STALL_HEX;
-      ctx.strokeStyle = '#05080d';
+      ctx.strokeStyle = '#0e0f10';
       ctx.lineWidth = 1.8;
       ctx.lineJoin = 'round';
       ctx.beginPath();
@@ -1402,7 +1211,7 @@ export class Wheel {
       ctx.closePath();
       ctx.stroke();
       ctx.fill();
-      ctx.fillStyle = '#05080d';
+      ctx.fillStyle = '#0e0f10';
       ctx.fillRect(bx - bk * 0.09, by - bk * 0.28, bk * 0.18, bk * 0.52);
       ctx.fillRect(bx - bk * 0.09, by + bk * 0.38, bk * 0.18, bk * 0.18);
     }
@@ -1438,18 +1247,18 @@ export class Wheel {
     const lw = clamp(spacing * 1.3, 100, 150);
     if (v.kind === 'agent') {
       const name = truncate(modelLabel(v.data), 20);
-      v.label.a = this.sprites.text(name, { font: mono(500, Math.max(8, fsT - 2)), color: LABEL_DIM, halo: true, align: 'center', maxWidth: 110 });
+      v.label.a = this.sprites.text(name, { font: ui(500, Math.max(8, fsT - 2)), color: LABEL_DIM, plate: true, plateColor: PLATE, align: 'center', maxWidth: 110 });
       v.label.b = null;
       v.label.c = null;
     } else if (v.data.stall) {
-      v.label.a = this.sprites.text(`STALL · ${modelLabel(v.data)}`, { font: ui(700, fsM), color: STALL_HEX, halo: true, align: 'center', maxWidth: 190 });
-      v.label.b = this.sprites.text(v.data.stall.detail, { font: mono(500, Math.max(9, fsT - 1)), color: '#ffd7b8', halo: true, align: 'center', maxWidth: 190, maxLines: 2 });
+      v.label.a = this.sprites.text(`Stall: ${modelLabel(v.data)}`, { font: ui(700, fsM), color: STALL_HEX, plate: true, plateColor: PLATE_STALL, plateBorder: 'rgba(255,92,31,0.5)', align: 'center', maxWidth: 190 });
+      v.label.b = this.sprites.text(v.data.stall.detail, { font: ui(500, Math.max(9, fsT - 1)), color: PAPER_HEX, plate: true, plateColor: PLATE_STALL, plateBorder: 'rgba(255,92,31,0.36)', align: 'center', maxWidth: 190, maxLines: 2 });
       v.label.c = null;
     } else {
       const align = 'center';
-      v.label.a = this.sprites.text(modelLabel(v.data), { font: ui(650, fsM), color: LABEL_MAIN, halo: true, align, maxWidth: lw, maxLines: 2 });
+      v.label.a = this.sprites.text(modelLabel(v.data), { font: ui(650, fsM), color: LABEL_MAIN, plate: true, plateColor: PLATE, align, maxWidth: lw, maxLines: 2 });
       const task = taskLabel(v.data);
-      v.label.b = task ? this.sprites.text(task, { font: ui(500, fsT), color: LABEL_DIM, halo: true, align, maxWidth: lw, maxLines: 1 }) : null;
+      v.label.b = task ? this.sprites.text(task, { font: ui(500, fsT), color: LABEL_DIM, plate: true, plateColor: PLATE, align, maxWidth: lw, maxLines: 1 }) : null;
       v.label.c = null;
     }
     v.label.epoch = this.epoch;
@@ -1459,9 +1268,9 @@ export class Wheel {
     if (b.label.epoch === this.epoch) return;
     const fs = clamp(Math.round(this.R * 0.04), 10, 15);
     const name = truncate(b.data.name, 22);
-    b.label.a = this.sprites.text(name, { font: mono(500, fs), color: '#cfe3f5', halo: true });
-    b.label.b = b.data.linesAdded !== null ? this.sprites.text(`+${formatLines(b.data.linesAdded)}`, { font: mono(600, fs), color: ADDED_HEX, halo: true }) : null;
-    b.label.c = b.data.linesRemoved !== null ? this.sprites.text(`\u2212${formatLines(b.data.linesRemoved)}`, { font: mono(600, fs), color: REMOVED_HEX, halo: true }) : null;
+    b.label.a = this.sprites.text(name, { font: mono(500, fs), color: PAPER_HEX, plate: true, plateColor: PLATE });
+    b.label.b = b.data.linesAdded !== null ? this.sprites.text(`+${formatLines(b.data.linesAdded)}`, { font: mono(600, fs), color: ADDED_HEX, plate: true, plateColor: PLATE }) : null;
+    b.label.c = b.data.linesRemoved !== null ? this.sprites.text(`\u2212${formatLines(b.data.linesRemoved)}`, { font: mono(600, fs), color: REMOVED_HEX, plate: true, plateColor: PLATE }) : null;
     b.label.epoch = this.epoch;
   }
 

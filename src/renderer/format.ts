@@ -73,14 +73,14 @@ export const agentName = (state: VizState | null, id: string | null): string => 
   if (!n) return id.length > 14 ? id.slice(-8) : id;
   const task = taskLabel(n);
   const model = modelLabel(n);
-  return task ? `${model} · ${truncate(task, 28)}` : model;
+  return task ? `${model}, ${truncate(task, 28)}` : model;
 };
 
 export const modeBadge = (mode: VizState['mode'] | null): { text: string; kind: 'live' | 'demo' | 'stress' | 'none' } => {
-  if (mode === 'live') return { text: 'LIVE', kind: 'live' };
-  if (mode === 'demo') return { text: 'DEMO · replaying fixtures', kind: 'demo' };
-  if (mode === 'stress') return { text: 'STRESS TEST · synthetic data', kind: 'stress' };
-  return { text: 'CONNECTING', kind: 'none' };
+  if (mode === 'live') return { text: 'Live', kind: 'live' };
+  if (mode === 'demo') return { text: 'Demo, replaying fixtures', kind: 'demo' };
+  if (mode === 'stress') return { text: 'Stress test, synthetic data', kind: 'stress' };
+  return { text: 'Connecting', kind: 'none' };
 };
 
 export type TaskPhase = 'active' | 'pending' | 'done' | 'failed' | 'other';

@@ -55,7 +55,7 @@ export function buildStage(root: HTMLElement): StageRefs {
       <svg class="brand-mark" viewBox="0 0 32 24" aria-hidden="true"><path d="${FIN_PATH}" /><path class="wave" d="M1 22.4 Q 8 20, 16 22.4 T 31 22.4" /></svg>
       <span class="brand-name">Orca Visualiser</span>
     </div>
-    <div class="mode-badge" data-kind="none" role="status"><span class="mode-dot"></span><span class="mode-text">CONNECTING</span></div>
+    <div class="mode-badge" data-kind="none" role="status"><span class="mode-dot"></span><span class="mode-text">Connecting</span></div>
     <div class="health" aria-live="polite"></div>
     <div class="run-title" aria-live="polite"></div>
     <div class="controls-host"></div>

@@ -9,11 +9,10 @@ between them — and anything stuck, lit up so you cannot miss it.
 
 <p align="center"><em>Stress mode with 15 synthetic agents. Two of them are stalled — see the orange rings.</em></p>
 
-![Live mode, first run](docs/screenshots/live-first-run.png)
+![Stress mode, compact landscape](docs/screenshots/stress-1440x900.png)
 
-<p align="center"><em>The first live run: the app visualizing the very run that built it. The event
-feed shows the integration commit landing in real time; both workers report DONE in the
-latest-report panel; branch arcs carry real line counts.</em></p>
+<p align="center"><em>The compact 1440×900 layout keeps the wheel, report, tasks, RAM candles
+and event feed on one screen without compressing the type.</em></p>
 
 ## Why it exists
 

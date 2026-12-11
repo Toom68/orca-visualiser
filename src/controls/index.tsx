@@ -97,7 +97,7 @@ function Controls(props: ControlsProps) {
 
   return (
     <div className={`flex items-center ${compact ? 'gap-3' : 'gap-4'}`}>
-      <GlassTabs<DataMode> aria-label="Data mode" size="lg" value={mode} onValueChange={onModeChange} options={modes} highlightClassName="bg-[#2b5d86]" />
+      <GlassTabs<DataMode> aria-label="Data mode" size="lg" value={mode} onValueChange={onModeChange} options={modes} highlightClassName="bg-[#2a2b2d]" className="border border-white/10 bg-[#17181a]/85 text-[#e6e4df] shadow-none" />
       <GlassSelect
         label={<span className="sr-only">Run</span>}
         className={`${compact ? 'w-40' : 'w-72'} [&>:first-child]:sr-only [&_[data-slot=select-value]]:min-w-0 [&_[data-slot=select-value]]:truncate`}
@@ -105,7 +105,7 @@ function Controls(props: ControlsProps) {
         onValueChange={(v) => onRunChange(v === null || v === AUTO ? null : v)}
         options={runOptions}
       />
-      <GlassButtonGroup aria-label="Record mode" size="lg" className="bg-[#123249] text-white">
+      <GlassButtonGroup aria-label="Record mode" size="lg" className="border border-white/10 bg-[#17181a]/85 text-[#e6e4df] shadow-none">
         <GlassButtonGroupItem aria-label="Record at 1920 by 1080" onClick={() => onRecord('1920x1080')}>
           <LandscapeIcon />
           {!compact && <span className="tabular-nums">1920×1080</span>}

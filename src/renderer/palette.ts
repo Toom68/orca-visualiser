@@ -9,13 +9,18 @@ export const hexToRgb = (hex: string): RGB => {
 
 export const rgba = (c: RGB, a: number): string => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 
+export const PAPER_HEX = '#e6e4df';
+export const DIM_HEX = '#a3a29c';
+export const FAINT_HEX = '#808078';
+export const IDLE_HEX = '#6e6e6a';
+
 export const STATE_HEX: Record<AgentState, string> = {
-  working: '#34d6ff',
-  idle: '#7f93ad',
-  waiting: '#ffd23f',
-  done: '#4ee38a',
-  failed: '#ff4d6d',
-  unknown: '#6b7788',
+  working: '#e6e4df',
+  idle: '#6e6e6a',
+  waiting: '#c9a227',
+  done: '#58a67e',
+  failed: '#cf5b57',
+  unknown: '#6e6e6a',
 };
 
 export const STATE_LABEL: Record<AgentState, string> = {
@@ -27,50 +32,50 @@ export const STATE_LABEL: Record<AgentState, string> = {
   unknown: 'unknown',
 };
 
-export const STALL_HEX = '#ff7a1a';
-export const ADDED_HEX = '#4ee38a';
-export const REMOVED_HEX = '#ff4d6d';
-export const HUB_HEX = '#e8f6ff';
+export const STALL_HEX = '#ff5c1f';
+export const ADDED_HEX = '#58a67e';
+export const REMOVED_HEX = '#cf5b57';
+export const HUB_HEX = PAPER_HEX;
 
 export const TAG_HEX: Record<FeedTag, string> = {
-  START: '#34d6ff',
-  SEND: '#8fb6ff',
-  ASK: '#ffd23f',
-  REPLY: '#38e0c0',
-  DONE: '#4ee38a',
-  FAIL: '#ff4d6d',
-  STALL: '#ff7a1a',
-  COMMIT: '#ff86c8',
-  STATE: '#9db1c7',
-  TOOL: '#a9bccd',
+  START: DIM_HEX,
+  SEND: DIM_HEX,
+  ASK: DIM_HEX,
+  REPLY: DIM_HEX,
+  DONE: STATE_HEX.done,
+  FAIL: STATE_HEX.failed,
+  STALL: STALL_HEX,
+  COMMIT: DIM_HEX,
+  STATE: DIM_HEX,
+  TOOL: DIM_HEX,
 };
 
 export const MARKER_HEX: Record<MarkerKind, string> = {
-  start: '#34d6ff',
-  done: '#4ee38a',
-  fail: '#ff4d6d',
-  stall: '#ff7a1a',
+  start: PAPER_HEX,
+  done: STATE_HEX.done,
+  fail: STATE_HEX.failed,
+  stall: STALL_HEX,
 };
 
 export const TOOL_HEX: Record<keyof ToolCounts, string> = {
-  edit: '#4ee38a',
-  exec: '#ffb347',
-  search: '#8fb6ff',
-  other: '#b8c4d4',
+  edit: PAPER_HEX,
+  exec: DIM_HEX,
+  search: DIM_HEX,
+  other: FAINT_HEX,
 };
 
 export const OUTCOME_HEX: Record<ReportOutcome, string> = {
-  succeeded: '#4ee38a',
-  failed: '#ff4d6d',
-  rejected: '#ff7a1a',
-  unknown: '#8aa0b8',
+  succeeded: STATE_HEX.done,
+  failed: STATE_HEX.failed,
+  rejected: STATE_HEX.waiting,
+  unknown: STATE_HEX.idle,
 };
 
 export const OUTCOME_WORD: Record<ReportOutcome, string> = {
-  succeeded: 'DONE',
-  failed: 'FAILED',
-  rejected: 'REJECTED',
-  unknown: 'UNKNOWN',
+  succeeded: 'Done',
+  failed: 'Failed',
+  rejected: 'Rejected',
+  unknown: 'Unknown',
 };
 
 export const STATE_ORDER: readonly AgentState[] = ['working', 'idle', 'waiting', 'done', 'failed', 'unknown'];

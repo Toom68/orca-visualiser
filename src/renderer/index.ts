@@ -216,7 +216,7 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
       return;
     }
     refs.chartValue.textContent = formatGb(last.usedBytes);
-    refs.chartSub.textContent = `${((last.usedBytes / last.totalBytes) * 100).toFixed(0)}% of ${formatGb(last.totalBytes, 0)}${last.orcaBytes !== null ? ` · Orca ${formatGb(last.orcaBytes)}` : ''}`;
+    refs.chartSub.textContent = `${((last.usedBytes / last.totalBytes) * 100).toFixed(0)}% of ${formatGb(last.totalBytes, 0)}${last.orcaBytes !== null ? `, Orca ${formatGb(last.orcaBytes)}` : ''}`;
   };
 
   return {

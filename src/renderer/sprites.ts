@@ -10,8 +10,10 @@ export interface TextSprite {
 export interface TextStyle {
   font: string;
   color: string;
-  /** Text shadow for legibility over busy backgrounds. */
-  halo?: boolean;
+  /** Solid backing plate for legibility over the wheel. */
+  plate?: boolean;
+  plateColor?: string;
+  plateBorder?: string;
   maxWidth?: number;
   align?: 'left' | 'center' | 'right';
   lineHeight?: number;
@@ -21,13 +23,12 @@ export interface TextStyle {
 const MAX_TEXT_SPRITES = 480;
 
 /**
- * Offscreen sprite cache. Glow sprites and text sprites are rendered once per
- * (key, scale) and blitted every frame, so the animation loop never rasterises text
- * or gradients.
+ * Offscreen sprite cache. Shape and text sprites are rendered once per
+ * (key, scale) and blitted every frame, so the animation loop never rasterises text.
  */
 export class SpriteCache {
   private scale = 1;
-  private glows = new Map<string, HTMLCanvasElement>();
+  private shapes = new Map<string, HTMLCanvasElement>();
   private texts = new Map<string, TextSprite>();
   private measureCtx: CanvasRenderingContext2D;
 
@@ -44,56 +45,32 @@ export class SpriteCache {
   }
 
   flush(): void {
-    this.glows.clear();
+    this.shapes.clear();
     this.texts.clear();
-  }
-
-  /** Soft radial glow of the given colour, `size` logical px across. */
-  glow(hex: string, size: number): HTMLCanvasElement {
-    const key = `${hex}|${size}`;
-    let c = this.glows.get(key);
-    if (c) return c;
-    const px = Math.max(8, Math.round(size * this.scale));
-    c = document.createElement('canvas');
-    c.width = c.height = px;
-    const g = c.getContext('2d')!;
-    const rgb = hexToRgb(hex);
-    const grad = g.createRadialGradient(px / 2, px / 2, 0, px / 2, px / 2, px / 2);
-    grad.addColorStop(0, rgba(rgb, 0.95));
-    grad.addColorStop(0.18, rgba(rgb, 0.55));
-    grad.addColorStop(0.45, rgba(rgb, 0.18));
-    grad.addColorStop(0.75, rgba(rgb, 0.04));
-    grad.addColorStop(1, rgba(rgb, 0));
-    g.fillStyle = grad;
-    g.fillRect(0, 0, px, px);
-    this.glows.set(key, c);
-    return c;
   }
 
   /** A crisp ring sprite (used for pulse waves), `size` logical px across. */
   ring(hex: string, size: number, thickness: number): HTMLCanvasElement {
     const key = `ring|${hex}|${size}|${thickness}`;
-    let c = this.glows.get(key);
+    let c = this.shapes.get(key);
     if (c) return c;
     const px = Math.max(8, Math.round(size * this.scale));
     c = document.createElement('canvas');
     c.width = c.height = px;
     const g = c.getContext('2d')!;
     const rgb = hexToRgb(hex);
-    const t = thickness * this.scale;
-    const r = px / 2 - t * 1.5;
-    const grad = g.createRadialGradient(px / 2, px / 2, Math.max(0, r - t * 1.5), px / 2, px / 2, r + t * 1.5);
-    grad.addColorStop(0, rgba(rgb, 0));
-    grad.addColorStop(0.5, rgba(rgb, 0.95));
-    grad.addColorStop(1, rgba(rgb, 0));
-    g.fillStyle = grad;
-    g.fillRect(0, 0, px, px);
-    this.glows.set(key, c);
+    const t = Math.max(1, thickness * this.scale);
+    g.strokeStyle = rgba(rgb, 0.95);
+    g.lineWidth = t;
+    g.beginPath();
+    g.arc(px / 2, px / 2, Math.max(1, px / 2 - t), 0, Math.PI * 2);
+    g.stroke();
+    this.shapes.set(key, c);
     return c;
   }
 
   text(text: string, style: TextStyle): TextSprite {
-    const key = `${style.font}|${style.color}|${style.halo ? 1 : 0}|${style.maxWidth ?? 0}|${style.align ?? 'l'}|${style.maxLines ?? 1}|${text}`;
+    const key = `${style.font}|${style.color}|${style.plate ? 1 : 0}|${style.plateColor ?? ''}|${style.plateBorder ?? ''}|${style.maxWidth ?? 0}|${style.align ?? 'l'}|${style.maxLines ?? 1}|${text}`;
     const hit = this.texts.get(key);
     if (hit) {
       this.texts.delete(key);
@@ -131,7 +108,7 @@ export class SpriteCache {
       }
     }
     lines.push(line);
-    return lines.slice(0, maxLines).map((l, i, arr) => (i === arr.length - 1 ? this.ellipsize(l, font, maxWidth) : this.ellipsize(l, font, maxWidth)));
+    return lines.slice(0, maxLines).map((l) => this.ellipsize(l, font, maxWidth));
   }
 
   private ellipsize(text: string, font: string, maxWidth: number): string {
@@ -157,7 +134,7 @@ export class SpriteCache {
     m.font = style.font;
     let w = 0;
     for (const l of lines) w = Math.max(w, m.measureText(l).width);
-    const pad = style.halo ? 4 : 1;
+    const pad = style.plate ? 4 : 1;
     const cw = Math.ceil(w) + pad * 2;
     const ch = lh * lines.length + pad * 2;
     const c = document.createElement('canvas');
@@ -165,18 +142,23 @@ export class SpriteCache {
     c.height = Math.max(1, Math.ceil(ch * this.scale));
     const g = c.getContext('2d')!;
     g.scale(this.scale, this.scale);
+    if (style.plate) {
+      g.beginPath();
+      g.roundRect(0.5, 0.5, cw - 1, ch - 1, 2);
+      g.fillStyle = style.plateColor ?? 'rgba(14,15,16,0.85)';
+      g.fill();
+      if (style.plateBorder) {
+        g.strokeStyle = style.plateBorder;
+        g.lineWidth = 1;
+        g.stroke();
+      }
+    }
     g.font = style.font;
     g.textBaseline = 'middle';
     g.textAlign = style.align ?? 'left';
     const x = style.align === 'center' ? cw / 2 : style.align === 'right' ? cw - pad : pad;
     for (let i = 0; i < lines.length; i++) {
       const y = pad + lh * i + lh / 2 + 0.5;
-      if (style.halo) {
-        g.lineJoin = 'round';
-        g.lineWidth = 3.2;
-        g.strokeStyle = 'rgba(3,7,13,0.92)';
-        g.strokeText(lines[i]!, x, y);
-      }
       g.fillStyle = style.color;
       g.fillText(lines[i]!, x, y);
     }

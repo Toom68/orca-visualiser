@@ -39,7 +39,7 @@ The user has seen and approved this direction explicitly (2026-12-11).
 --line-strong: rgba(255,255,255,0.14);
 --text:        #e6e4df;   /* warm paper white */
 --dim:         #a3a29c;
---faint:       #79786f;   /* meta text — must stay ≥4.5:1 on panel */
+--faint:       #808078;   /* meta text — weakest warm gray that stays ≥4.5:1 on panel */
 ```
 
 Semantic (all deliberately muted except the alarm):

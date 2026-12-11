@@ -1,3 +1,23 @@
 @import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
+
+.controls-host {
+  color: #e6e4df;
+  font-family: var(--font-ui);
+  --glass-tint: #17181a;
+}
+.controls-host button,
+.controls-host [role='button'],
+.controls-host [role='combobox'] {
+  color: inherit;
+}
+.controls-host button:focus-visible,
+.controls-host [role='button']:focus-visible,
+.controls-host [role='combobox']:focus-visible,
+.controls-host [role='radio']:focus-visible,
+.controls-host [role='tab']:focus-visible {
+  outline: 2px solid rgba(230,228,223,0.7);
+  outline-offset: 2px;
+  box-shadow: none !important;
+}

@@ -135,7 +135,7 @@ export class Hud {
 
     const ram = stats.ram;
     this.tRam.set(ram ? ram.totalBytes && ram.usedPercent !== null ? (ram.totalBytes - ram.freeBytes) / 1024 ** 3 : null : null, now);
-    r.stats.ram.sub.textContent = ram ? `GB used · ${formatGb(ram.freeBytes)} free of ${formatGb(ram.totalBytes, 0)}` : '';
+    r.stats.ram.sub.textContent = ram ? `${formatGb(ram.freeBytes)} free of ${formatGb(ram.totalBytes, 0)}` : '';
     r.ramBar.style.transform = ram ? `scaleX(${Math.max(0, Math.min(1, ram.usedPercent / 100)).toFixed(3)})` : 'scaleX(0)';
     r.ramBar.parentElement!.dataset.na = ram ? '0' : '1';
 
@@ -152,7 +152,7 @@ export class Hud {
 
     const workers = state.agents.filter((a) => a.role === 'worker').length;
     const others = state.agents.filter((a) => a.role === 'agent').length;
-    r.wheelSub.textContent = state.run ? `${workers} workers · ${state.branches.length} branches${others ? ` · ${others} other` : ''}` : 'no run';
+    r.wheelSub.textContent = state.run ? `${workers} workers, ${state.branches.length} branches${others ? `, ${others} other` : ''}` : 'no run';
 
     r.runTitle.textContent = state.run?.objective ?? 'Waiting for an Orca run';
     this.renderVerdict(state, now);
@@ -195,7 +195,7 @@ export class Hud {
       .slice(0, 40);
     const key = tasks.map((x) => `${x.t.id}|${x.t.status}|${x.t.title}|${x.t.agentId ?? ''}`).join('\n') + `#${state.agents.length}`;
     const open = state.tasks.filter((t) => ['active', 'pending'].includes(taskPhase(t.status))).length;
-    this.refs.taskHead.textContent = state.tasks.length ? `${open} open · ${state.tasks.length} total` : '';
+    this.refs.taskHead.textContent = state.tasks.length ? `${open} open of ${state.tasks.length}` : '';
     if (key === this.tasksKey) return;
     this.tasksKey = key;
     const list = this.refs.taskList;
@@ -223,7 +223,7 @@ export class Hud {
     const status = document.createElement('span');
     status.className = 'task-status';
     status.textContent = t.status;
-    li.title = `${t.title}\n${t.status}${t.agentId ? ` · ${agentName(state, t.agentId)}` : ''}`;
+    li.title = `${t.title}\n${t.status}${t.agentId ? `, ${agentName(state, t.agentId)}` : ''}`;
     li.append(ic, title, status);
     return li;
   }

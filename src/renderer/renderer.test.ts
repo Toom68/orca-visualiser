@@ -86,9 +86,9 @@ describe('format helpers never invent numbers', () => {
   });
 
   it('labels data modes honestly', () => {
-    expect(modeBadge('live').text).toBe('LIVE');
-    expect(modeBadge('demo').text).toBe('DEMO · replaying fixtures');
-    expect(modeBadge('stress').text).toBe('STRESS TEST · synthetic data');
+    expect(modeBadge('live').text).toBe('Live');
+    expect(modeBadge('demo').text).toBe('Demo, replaying fixtures');
+    expect(modeBadge('stress').text).toBe('Stress test, synthetic data');
     expect(modeBadge(null).kind).toBe('none');
   });
 
