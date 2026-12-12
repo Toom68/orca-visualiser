@@ -32,6 +32,8 @@ export interface StressOptions {
   messagesPerSecond?: number;
   /** Sources to report as unreachable, to exercise the health indicator. */
   failSources?: SourceName[];
+  /** Force the paired remote host into its unreachable window for the whole run. */
+  remoteDown?: boolean;
 }
 
 const GB = 1024 ** 3;
@@ -189,6 +191,7 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
   const baseSeed = opts.seed ?? 20260711;
   const msgRate = opts.messagesPerSecond ?? 3;
   const failSources = new Set<SourceName>(opts.failSources ?? []);
+  const forceRemoteDown = opts.remoteDown === true;
 
   let emit: ((msg: StreamMessage) => void) | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -444,6 +447,10 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
       { title: 'Roblox data check', agent: 'devin', model: 'SWE-2.1 Fast', state: 'working', project: 'profitroblox', branch: 'anchovy' },
       { title: 'Portfolio captions', agent: 'codex', model: null, state: 'working', project: 'project-portfolio', branch: 'main' },
       { title: 'Anchovy scrape', agent: 'devin', model: 'SWE-2.1 Fast', state: 'idle', project: 'profitroblox', branch: 'main' },
+      // A deliberately long model name exercises label truncation and the
+      // leader that keeps a wide plate owned; shares ram-borrower so the
+      // project bracket has two members on the local host.
+      { title: 'Accessibility audit pass', agent: 'claude', model: 'Claude Sonnet 5.5 High Extended', state: 'working', project: 'ram-borrower', branch: 'a11y' },
     ];
     for (const [i, spec] of SATELLITE_SPECS.entries()) {
       const s = baseNode(`t:term_sat${i + 1}`, 'agent', spec.agent, spec.model, now);
@@ -462,10 +469,13 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
 
     // A second, paired host: its satellites carry their host's identity and
     // real (simulated) remote memory numbers — spend/git stay n/a.
-    const REMOTE_SATELLITES: { title: string; agent: AgentKind; model: string | null; state: AgentState; project: string; branch: string }[] = [
+    const REMOTE_SATELLITES: { title: string; agent: AgentKind; model: string | null; state: AgentState; project: string; branch: string; hostId?: string; hostName?: string }[] = [
       { title: 'Attic index', agent: 'claude', model: 'Claude Sonnet 5.5', state: 'working', project: 'attic-mirror', branch: 'main' },
       { title: 'Backup sweep', agent: 'devin', model: 'SWE-2.1 Fast', state: 'idle', project: 'nightly-backup', branch: 'main' },
       { title: 'Sensor replay', agent: 'codex', model: null, state: 'working', project: 'sensor-lab', branch: 'edge' },
+      // Last-known agent on the never-answering host: the wheel must show an
+      // unreachable neighbourhood honestly — dimmed, marked, still grouped.
+      { title: 'Attic reindex', agent: 'devin', model: 'SWE-2.1 Fast', state: 'idle', project: 'attic-reindex', branch: 'main', hostId: DEAD_HOST_ID, hostName: DEAD_HOST_NAME },
     ];
     for (const [i, spec] of REMOTE_SATELLITES.entries()) {
       const s = baseNode(`t:term_rsat${i + 1}`, 'agent', spec.agent, spec.model, now);
@@ -479,8 +489,8 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
       s.branch = `refs/heads/${spec.branch}`;
       s.terminal = `term_rsat${i + 1}`;
       s.paneKey = `rsat-tab-${i + 1}:rsat-leaf-${i + 1}`;
-      s.host = REMOTE_HOST_NAME;
-      s.hostId = REMOTE_HOST_ID;
+      s.host = spec.hostName ?? REMOTE_HOST_NAME;
+      s.hostId = spec.hostId ?? REMOTE_HOST_ID;
       s.memoryBytes = Math.floor(between(0.4, 1.4) * GB);
       s.cpuPercent = between(2, 35);
       satellites.push(s);
@@ -705,7 +715,7 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
   };
 
   /** True while the paired remote host answers; drops for a window each cycle. */
-  const remoteLive = (now: number): boolean => (now % REMOTE_CYCLE_MS) < REMOTE_CYCLE_MS - REMOTE_DOWN_MS;
+  const remoteLive = (now: number): boolean => !forceRemoteDown && (now % REMOTE_CYCLE_MS) < REMOTE_CYCLE_MS - REMOTE_DOWN_MS;
 
   const sampleRemoteRam = (now: number): void => {
     if (!remoteLive(now)) return;

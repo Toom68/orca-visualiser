@@ -17,6 +17,7 @@ function stressOptions(): Parameters<typeof createStressSource>[0] {
     branches: Number.isFinite(branches) && branches > 0 ? branches : undefined,
     seed: Number.isFinite(seed) && seed > 0 ? seed : undefined,
     failSources: fail,
+    remoteDown: params.get('hostdown') === '1',
   };
 }
 

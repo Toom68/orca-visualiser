@@ -1131,32 +1131,48 @@ export class Wheel {
   private drawSatellites(ctx: CanvasRenderingContext2D): void {
     const dim = this.satelliteDim();
 
-    // A hairline arc under each same-project neighbourhood — the honest
+    // A hairline bracket outside each same-project neighbourhood — the honest
     // reading of "these agents belong to one checkout", with no fake links.
+    // The project name rides on the arc itself (see placeLabels).
     const groups = this.satelliteGroups();
     if (groups.length > 0) {
       const arcs = new DotBatch(this.bs);
       const slot = TAU / Math.max(1, this.satelliteOrder.length);
+      const r0 = this.rs + 14;
       for (const g of groups) {
-        const pad = slot * 0.28;
-        arcs.arc(this.cx, this.cy, this.rs + 3.5, g.a0 - pad, g.a1 + pad, { spacing: 4.6, size: 1.3 });
+        const pad = slot * 0.3;
+        arcs.arc(this.cx, this.cy, r0, g.a0 - pad, g.a1 + pad, { spacing: 4.4, size: 1.4 });
+        for (const a of [g.a0 - pad, g.a1 + pad]) {
+          arcs.line(this.cx + Math.cos(a) * (r0 - 4), this.cy + Math.sin(a) * (r0 - 4), this.cx + Math.cos(a) * (r0 + 4), this.cy + Math.sin(a) * (r0 + 4), {
+            spacing: 3.2,
+            size: 1.4,
+          });
+        }
       }
       ctx.fillStyle = PAPER_HEX;
-      ctx.globalAlpha = 0.16 * dim;
+      ctx.globalAlpha = 0.3 * dim;
       arcs.fill(ctx);
     }
 
     // One outer arc per host neighbourhood — the shared wheel's honest answer
-    // to "which machine owns these agents". Non-live hosts draw fainter.
+    // to "which machine owns these agents". Hosts nest outside projects: a
+    // machine owns its checkouts, never the reverse. Non-live hosts draw fainter.
     const hostGroups = (this.state?.hosts?.length ?? 0) > 1 ? this.hostGroups() : [];
     if (hostGroups.some((g) => g.key !== 'local')) {
       const slot = TAU / Math.max(1, this.satelliteOrder.length);
+      const r0 = this.rs + 28;
       for (const g of hostGroups) {
         const pad = slot * 0.44;
         const arcs = new DotBatch(this.bs);
-        arcs.arc(this.cx, this.cy, this.rs + 8.5, g.a0 - pad, g.a1 + pad, { spacing: 5.4, size: 1.5 });
+        arcs.arc(this.cx, this.cy, r0, g.a0 - pad, g.a1 + pad, { spacing: 5.2, size: 1.5 });
+        for (const a of [g.a0 - pad, g.a1 + pad]) {
+          arcs.line(this.cx + Math.cos(a) * (r0 - 5), this.cy + Math.sin(a) * (r0 - 5), this.cx + Math.cos(a) * (r0 + 5), this.cy + Math.sin(a) * (r0 + 5), {
+            spacing: 3.4,
+            size: 1.5,
+          });
+        }
         ctx.fillStyle = PAPER_HEX;
-        ctx.globalAlpha = (g.state === 'live' ? 0.3 : g.state === 'stale' ? 0.16 : 0.09) * dim;
+        ctx.globalAlpha = (g.state === 'live' ? 0.34 : g.state === 'stale' ? 0.18 : 0.1) * dim;
         arcs.fill(ctx);
       }
     }
@@ -1296,38 +1312,38 @@ export class Wheel {
   private drawHubText(ctx: CanvasRenderingContext2D, R: number, model: ReturnType<typeof orchestratorHubModel>, appear: number): void {
     const hl = this.hubLabel;
     if (hl.epoch !== this.epoch) {
-      const textW = R * 1.48;
-      const objectiveFs = clamp(Math.round(R * 0.115), 8, 13);
-      const modelFs = clamp(Math.round(R * 0.105), 8, 11);
-      const monoFs = clamp(Math.round(R * 0.48), 20, 38);
+      // Type is set against the node, not the viewport: the stack lives inside
+      // the disc's clear interior and the run id is the first thing dropped.
+      const textW = R * 1.3;
+      const objectiveFs = clamp(Math.round(R * 0.1), 8, 12);
+      const modelFs = clamp(Math.round(R * 0.09), 8, 11);
+      const monoFs = clamp(Math.round(R * 0.4), 18, 34);
+      const runFs = Math.max(8, Math.round(objectiveFs * 0.75));
+      const objLines = R >= 92 ? 2 : 1;
       const run = this.state?.run ?? null;
       const coord = this.state?.coordinator ?? null;
       hl.d = null;
       if (!model.identified) {
         hl.a = this.sprites.text(model.absentTitle ?? 'Orchestrator not identified', { font: ui(550, objectiveFs + 1), color: DIM_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: textW, maxLines: 3 });
         hl.b = null;
-        hl.c = run ? this.sprites.text(run.id, { font: mono(500, Math.max(8, Math.round(objectiveFs * 0.72))), color: FAINT_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: textW }) : null;
+        hl.c = run ? this.sprites.text(run.id, { font: mono(500, runFs), color: FAINT_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: textW }) : null;
       } else if (coord) {
         hl.d = model.monogram ? this.sprites.text(model.monogram, { font: ui(700, monoFs), color: PAPER_HEX, plate: true, plateColor: '#0e0f10', align: 'center' }) : null;
         hl.b = this.sprites.text(modelLabel(coord), { font: ui(550, modelFs), color: DIM_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: textW });
         const objective = run?.objective ?? taskLabel(coord);
-        hl.a = objective ? this.sprites.text(objective, { font: ui(550, objectiveFs), color: PAPER_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: textW, maxLines: 2 }) : null;
-        hl.c = run ? this.sprites.text(run.id, { font: mono(500, Math.max(8, Math.round(objectiveFs * 0.72))), color: FAINT_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: textW }) : null;
+        hl.a = objective ? this.sprites.text(objective, { font: ui(550, objectiveFs), color: PAPER_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: textW, maxLines: objLines }) : null;
+        hl.c = run ? this.sprites.text(run.id, { font: mono(500, runFs), color: FAINT_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: textW }) : null;
       }
       hl.epoch = this.epoch;
     }
 
     const { cx, cy } = this;
+    const bottom = cy + R * 0.78;
     ctx.globalAlpha = appear;
-    if (hl.d) {
-      const monoY = cy - R * 0.24 - hl.d.h / 2;
-      ctx.drawImage(hl.d.canvas, cx - hl.d.w / 2, monoY, hl.d.w, hl.d.h);
-    }
-
-    const showC = hl.c && R > 52;
     if (!model.identified) {
+      const showC = hl.c && (hl.a ? hl.a.h + 2 + hl.c.h : hl.c.h) <= R * 1.1;
       const total = (hl.a?.h ?? 0) + (showC ? hl.c!.h + 2 : 0);
-      let y = cy - total / 2 + R * 0.03;
+      let y = cy - total / 2 + R * 0.02;
       if (hl.a) {
         ctx.drawImage(hl.a.canvas, cx - hl.a.w / 2, y, hl.a.w, hl.a.h);
         y += hl.a.h + 2;
@@ -1336,18 +1352,25 @@ export class Wheel {
       return;
     }
 
+    if (hl.d) {
+      const monoY = cy - R * 0.3 - hl.d.h / 2;
+      ctx.drawImage(hl.d.canvas, cx - hl.d.w / 2, monoY, hl.d.w, hl.d.h);
+    }
+
     // Identity owns the upper centre; the run objective and id are deliberately
     // smaller and lower, context subordinated to the orchestrator node itself.
-    let y = cy + R * 0.015;
-    if (hl.b) {
+    // The stack is sequential and bounded — a line is only drawn while it still
+    // lands inside the disc, so nothing ever overlaps or rides the rim.
+    let y = cy + R * 0.04;
+    if (hl.b && y + hl.b.h <= bottom) {
       ctx.drawImage(hl.b.canvas, cx - hl.b.w / 2, y, hl.b.w, hl.b.h);
       y += hl.b.h + 2;
     }
-    if (hl.a) {
+    if (hl.a && y + hl.a.h <= bottom) {
       ctx.drawImage(hl.a.canvas, cx - hl.a.w / 2, y, hl.a.w, hl.a.h);
-      y += hl.a.h + 1;
+      y += hl.a.h + 2;
     }
-    if (showC) {
+    if (hl.c && y + hl.c.h <= bottom) {
       ctx.drawImage(hl.c!.canvas, cx - hl.c!.w / 2, y, hl.c!.w, hl.c!.h);
     }
   }
@@ -1605,7 +1628,7 @@ export class Wheel {
       const hostTag = this.hostKeyFor(v.data.hostId) !== 'local' ? this.hostNameFor(this.hostKeyFor(v.data.hostId), v.data.host) : null;
       v.label.a = this.sprites.text(name, { font: ui(500, Math.max(8, fsT - 2)), color: LABEL_DIM, plate: true, plateColor: PLATE, align: 'center', maxWidth: 110 });
       v.label.b = project || hostTag
-        ? this.sprites.text(truncate(hostTag ? `${project ?? 'agent'} · ${hostTag}` : project!, 24), { font: mono(500, Math.max(8, fsT - 3)), color: FAINT_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: 110 })
+        ? this.sprites.text(truncate(hostTag ? `${project ?? 'agent'} — ${hostTag}` : project!, 24), { font: mono(500, Math.max(8, fsT - 3)), color: FAINT_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: 110 })
         : null;
       v.label.c = null;
     } else if (v.data.stall) {
@@ -1617,7 +1640,7 @@ export class Wheel {
       v.label.a = this.sprites.text(modelLabel(v.data), { font: ui(650, fsM), color: LABEL_MAIN, plate: true, plateColor: PLATE, align, maxWidth: lw, maxLines: 2 });
       const task = taskLabel(v.data);
       const hostTag = this.hostKeyFor(v.data.hostId) !== 'local' ? this.hostNameFor(this.hostKeyFor(v.data.hostId), v.data.host) : null;
-      const sub = task && hostTag ? `${task} · ${hostTag}` : task ?? hostTag;
+      const sub = task && hostTag ? `${task} — ${hostTag}` : task ?? hostTag;
       v.label.b = sub ? this.sprites.text(sub, { font: ui(500, fsT), color: LABEL_DIM, plate: true, plateColor: PLATE, align, maxWidth: lw, maxLines: 1 }) : null;
       v.label.c = null;
     }
@@ -1659,26 +1682,44 @@ export class Wheel {
         const b = v.label.b;
         const w = Math.max(a.w, b?.w ?? 0);
         const h = a.h + (b ? b.h - 2 : 0);
-        const ang = Math.atan2(v.y - cy, v.x - cx);
-        const c = Math.cos(ang);
-        const s = Math.sin(ang);
-        let x0: number;
-        let y0: number;
+        const radial = Math.atan2(v.y - cy, v.x - cx);
         const stalled = v.kind === 'worker' && v.data.stall;
-        const gap = v.r + (stalled ? 12 : 6);
-        if (Math.abs(c) > 0.66) {
-          x0 = c > 0 ? v.x + gap : v.x - gap - w;
-          y0 = v.y - h / 2;
-        } else {
-          x0 = v.x - w / 2;
-          y0 = s < 0 ? v.y - gap - h : v.y + gap;
+        // A label lives on a ray through its node's centre, so ownership reads
+        // at a glance. Workers label outboard; satellites label on the hub
+        // side so the rim band stays free for the group arcs outboard of them.
+        const gap = v.r + (stalled ? 12 : v.kind === 'worker' ? 6 : 4);
+        // Collision fallback: fan out along the ring, still on a ray. The
+        // dotted leader (drawLabels) keeps even a fanned label owned.
+        // Satellites prefer the hub side so the rim band stays free for the
+        // group arcs; when worker labels already fill that band they fall
+        // back to an outboard ray.
+        const candidates = [0, -0.16, 0.16, -0.33, 0.33, -0.52, 0.52];
+        const bases = v.kind === 'agent' ? [radial + Math.PI, radial] : [radial];
+        let px = 0;
+        let py = 0;
+        let free = false;
+        for (const base of bases) {
+          for (const off of candidates) {
+            const dx = Math.cos(base + off);
+            const dy = Math.sin(base + off);
+            // Support function of the label box along the ray: how far the
+            // box centre must sit so its near edge is `gap` off the node.
+            const supp = Math.min(w / 2 / Math.max(0.22, Math.abs(dx)), h / 2 / Math.max(0.22, Math.abs(dy)));
+            px = v.x + dx * (gap + supp) - w / 2;
+            py = v.y + dy * (gap + supp) - h / 2;
+            const inside = px > 2 && py > 2 && px + w < this.cssW - 2 && py + h < this.cssH - 2;
+            if (inside && !this.hits(px, py, px + w, py + h)) {
+              free = true;
+              break;
+            }
+          }
+          if (free) break;
         }
-        const free = !this.hits(x0, y0, x0 + w, y0 + h);
-        // Stalls always show.
+        // Stalls always show, even on top of another label.
         v.labelPrio = free || stalled ? 1 : 0;
-        if (v.labelPrio) this.pushRect(x0, y0, x0 + w, y0 + h);
-        v.lx = x0;
-        v.ly = y0;
+        if (v.labelPrio) this.pushRect(px, py, px + w, py + h);
+        v.lx = px;
+        v.ly = py;
       } else if (item.branch) {
         const br = item.branch;
         if (br.appear < 0.5) continue;
@@ -1718,6 +1759,7 @@ export class Wheel {
 
     // Host names sit outside their neighbourhood arc — the coarsest grouping,
     // placed before project labels so machine identity survives a busy wheel.
+    const slot = TAU / Math.max(1, this.satelliteOrder.length);
     if ((this.state?.hosts?.length ?? 0) > 1 && this.hostGroups().some((g) => g.key !== 'local')) {
       this.hostGroups().forEach((g, index) => {
         const viewKey = `host:${g.key}@${index}`;
@@ -1728,7 +1770,7 @@ export class Wheel {
           this.groupLabels.set(viewKey, gl);
         }
         if (gl.epoch !== this.epoch) {
-          const suffix = g.state === 'stale' ? ' · stale' : g.state === 'unreachable' ? ' · unreachable' : '';
+          const suffix = g.state === 'stale' ? ' — stale' : g.state === 'unreachable' ? ' — unreachable' : '';
           gl.sprite = this.sprites.text(truncate(`${g.label}${suffix}`, 26), {
             font: mono(600, 9.5),
             color: DIM_HEX,
@@ -1743,22 +1785,30 @@ export class Wheel {
           gl.want = 0;
           return;
         }
+        // The host name rides on its neighbourhood arc; slide along the arc
+        // until the plate clears other labels.
         const mid = (g.a0 + g.a1) / 2;
-        const lr = this.rs + 30;
-        const x0 = cx + Math.cos(mid) * lr - a.w / 2;
-        const y0 = cy + Math.sin(mid) * lr - a.h / 2;
-        const inside = x0 > 2 && x0 + a.w < this.cssW - 2 && y0 > 2 && y0 + a.h < this.cssH - 2;
-        gl.want = inside && !this.hits(x0, y0, x0 + a.w, y0 + a.h) ? 1 : 0;
-        if (gl.want) {
-          this.pushRect(x0, y0, x0 + a.w, y0 + a.h);
-          gl.lx = x0;
-          gl.ly = y0;
+        const half = Math.max(0.08, (g.a1 - g.a0) / 2 + slot * 0.4);
+        const lr = this.rs + 28;
+        gl.want = 0;
+        for (const k of [0, 0.55, -0.55, 0.9, -0.9]) {
+          const ang = mid + k * half;
+          const x0 = cx + Math.cos(ang) * lr - a.w / 2;
+          const y0 = cy + Math.sin(ang) * lr - a.h / 2;
+          const inside = x0 > 2 && x0 + a.w < this.cssW - 2 && y0 > 2 && y0 + a.h < this.cssH - 2;
+          if (inside && !this.hits(x0, y0, x0 + a.w, y0 + a.h)) {
+            gl.want = 1;
+            this.pushRect(x0, y0, x0 + a.w, y0 + a.h);
+            gl.lx = x0;
+            gl.ly = y0;
+            break;
+          }
         }
       });
     }
 
-    // Project names sit just outside the satellite neighbourhood arcs. They
-    // yield to node labels: a busy wheel keeps agent names and drops these.
+    // Project names ride on their neighbourhood arcs. They yield to node
+    // labels: a busy wheel keeps agent names and drops these.
     this.satelliteGroups().forEach((g, index) => {
       const viewKey = `${g.key}@${index}`;
       seen.add(viewKey);
@@ -1782,16 +1832,24 @@ export class Wheel {
         gl.want = 0;
         return;
       }
+      // The project name rides on its own arc; slide along the arc until the
+      // plate clears node and sibling labels.
       const mid = (g.a0 + g.a1) / 2;
-      const lr = this.rs + 18;
-      const x0 = cx + Math.cos(mid) * lr - a.w / 2;
-      const y0 = cy + Math.sin(mid) * lr - a.h / 2;
-      const inside = x0 > 2 && x0 + a.w < this.cssW - 2 && y0 > 2 && y0 + a.h < this.cssH - 2;
-      gl.want = inside && !this.hits(x0, y0, x0 + a.w, y0 + a.h) ? 1 : 0;
-      if (gl.want) {
-        this.pushRect(x0, y0, x0 + a.w, y0 + a.h);
-        gl.lx = x0;
-        gl.ly = y0;
+      const half = Math.max(0.08, (g.a1 - g.a0) / 2 + slot * 0.3);
+      const lr = this.rs + 14;
+      gl.want = 0;
+      for (const k of [0, 0.55, -0.55, 0.9, -0.9]) {
+        const ang = mid + k * half;
+        const x0 = cx + Math.cos(ang) * lr - a.w / 2;
+        const y0 = cy + Math.sin(ang) * lr - a.h / 2;
+        const inside = x0 > 2 && x0 + a.w < this.cssW - 2 && y0 > 2 && y0 + a.h < this.cssH - 2;
+        if (inside && !this.hits(x0, y0, x0 + a.w, y0 + a.h)) {
+          gl.want = 1;
+          this.pushRect(x0, y0, x0 + a.w, y0 + a.h);
+          gl.lx = x0;
+          gl.ly = y0;
+          break;
+        }
       }
     });
     for (const [viewKey, gl] of this.groupLabels) {
@@ -1811,6 +1869,25 @@ export class Wheel {
       if (!a) continue;
       const b = v.label.b;
       const w = Math.max(a.w, b?.w ?? 0);
+      const h = a.h + (b ? b.h - 2 : 0);
+      // A hairline dotted leader ties the plate to its node — the same stream
+      // grammar as packet routes, so the connection reads as instrument, not
+      // annotation. Ownership survives collision-fanned placement.
+      const lxC = v.lx + w / 2;
+      const lyC = v.ly + h / 2;
+      const ldx = v.x - lxC;
+      const ldy = v.y - lyC;
+      const ld = Math.hypot(ldx, ldy);
+      if (ld > v.r + 3) {
+        const ux = ldx / ld;
+        const uy = ldy / ld;
+        const edge = Math.min(w / 2 / Math.max(0.22, Math.abs(ux)), h / 2 / Math.max(0.22, Math.abs(uy)));
+        const leader = new DotBatch(this.bs);
+        leader.line(v.x - ux * (v.r + 1.5), v.y - uy * (v.r + 1.5), lxC + ux * edge, lyC + uy * edge, { spacing: 4.6, size: 1.3 });
+        ctx.fillStyle = PAPER_HEX;
+        ctx.globalAlpha = v.labelVis * v.alpha * this.hostDim(v.data.hostId) * (v.kind === 'agent' ? 0.5 * this.satelliteDim() : 0.44);
+        leader.fill(ctx);
+      }
       ctx.globalAlpha = v.labelVis * v.alpha * this.hostDim(v.data.hostId) * (v.kind === 'agent' ? 0.8 * this.satelliteDim() : 1);
       ctx.drawImage(a.canvas, v.lx + (w - a.w) / 2, v.ly, a.w, a.h);
       if (b) ctx.drawImage(b.canvas, v.lx + (w - b.w) / 2, v.ly + a.h - 2, b.w, b.h);

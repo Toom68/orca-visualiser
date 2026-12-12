@@ -7,13 +7,15 @@ import { writeFileSync } from 'node:fs';
 const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const [url, out, waitMsArg, midExpr] = process.argv.slice(2);
 const waitMs = Number(waitMsArg ?? 12000);
+const capW = Number(process.env.CAP_W ?? 1920);
+const capH = Number(process.env.CAP_H ?? 1080);
 const port = 9222 + Math.floor(Math.random() * 500);
 
 const chrome = spawn(CHROME, [
   '--headless=new',
   '--disable-gpu',
   '--hide-scrollbars',
-  '--window-size=1920,1080',
+  `--window-size=${capW},${capH}`,
   `--remote-debugging-port=${port}`,
   `--user-data-dir=${process.env.TEMP}/ov-cap-${port}`,
   'about:blank',
@@ -53,7 +55,7 @@ try {
   };
 
   await send('Page.enable');
-  await send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
+  await send('Emulation.setDeviceMetricsOverride', { width: capW, height: capH, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url });
   if (midExpr) {
     await sleep(Math.floor(waitMs * 0.6));

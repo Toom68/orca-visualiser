@@ -72,6 +72,7 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
 
   const sprites = new SpriteCache();
   const wheel = new Wheel(refs.canvas, sprites, { reducedMotion: reduced() });
+  if (import.meta.env.DEV) (window as unknown as { __ovWheel: Wheel }).__ovWheel = wheel;
   const chart = new RamChart(refs.chartCanvas, reduced);
   const hud = new Hud(refs, reduced);
   const feed = new Feed(refs.feedClip, refs.feedList, refs.feedCount, reduced);

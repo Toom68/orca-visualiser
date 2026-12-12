@@ -54,7 +54,7 @@ export function createOnboarding(callbacks: OnboardingCallbacks): OnboardingCont
 
   const eyebrow = document.createElement('p');
   eyebrow.className = 'setup-eyebrow';
-  eyebrow.textContent = 'Orca Visualiser · local setup';
+  eyebrow.textContent = 'Orca Visualiser — local setup';
 
   const title = document.createElement('h1');
   const summary = document.createElement('p');
