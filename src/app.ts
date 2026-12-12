@@ -3,6 +3,7 @@ import { createRenderer, parseRecord, type Renderer } from './renderer';
 import { createSource } from './sources';
 import { initUpdater } from './updater';
 import type { CollectorCapabilities, DataMode, MachineStatus, StreamMessage, VizSource } from './shared/contract';
+import { mountNowPlayingStrip } from './music/strip';
 
 export interface App {
   destroy(): void;
@@ -19,6 +20,7 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
   if (import.meta.env.DEV) (window as unknown as { __ovNotifyUpdate: typeof notifyUpdate }).__ovNotifyUpdate = notifyUpdate;
 
   const renderer: Renderer = createRenderer(root, { record, fps: params.get('fps') === '1' });
+  const musicStrip = mountNowPlayingStrip(renderer.musicHost);
 
   const controls = mountControls(renderer.controlsHost, {
     mode,
@@ -94,6 +96,7 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
       disposeUpdater();
       source?.stop();
       controls.unmount();
+      musicStrip.destroy();
       renderer.destroy();
     },
   };

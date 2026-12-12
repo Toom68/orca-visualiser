@@ -32,6 +32,8 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      - if: runner.os == 'macOS'
+        run: ./scripts/build-mediaremote-adapter.sh
       - uses: tauri-apps/tauri-action@v0
         with:
           tagName: v__VERSION__

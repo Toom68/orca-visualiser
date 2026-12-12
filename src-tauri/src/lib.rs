@@ -1,4 +1,5 @@
 mod bridge;
+mod now_playing;
 mod vizstate;
 
 use bridge::{
@@ -101,6 +102,21 @@ async fn write_vizstate_snapshot(
         .map_err(|error| format!("vizstate snapshot task failed: {error}"))?
 }
 
+
+#[tauri::command]
+async fn now_playing_snapshot() -> Result<Option<now_playing::NowPlayingSnapshot>, String> {
+    tauri::async_runtime::spawn_blocking(now_playing::snapshot)
+        .await
+        .map_err(|error| format!("now playing task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn now_playing_control(command: now_playing::NowPlayingTransportCommand) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || now_playing::control(command))
+        .await
+        .map_err(|error| format!("now playing control task failed: {error}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -124,6 +140,8 @@ pub fn run() {
             machine_settings,
             save_machine_settings,
             write_vizstate_snapshot,
+            now_playing_snapshot,
+            now_playing_control,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Orca Visualiser");

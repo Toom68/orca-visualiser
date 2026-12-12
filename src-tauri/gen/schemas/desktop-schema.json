@@ -225,6 +225,18 @@
           "markdownDescription": "Enables the machine_status command without any pre-configured scope."
         },
         {
+          "description": "Enables the now_playing_control command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-now-playing-control",
+          "markdownDescription": "Enables the now_playing_control command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the now_playing_snapshot command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-now-playing-snapshot",
+          "markdownDescription": "Enables the now_playing_snapshot command without any pre-configured scope."
+        },
+        {
           "description": "Enables the read_source command without any pre-configured scope.",
           "type": "string",
           "const": "allow-read-source",
@@ -289,6 +301,18 @@
           "type": "string",
           "const": "deny-machine-status",
           "markdownDescription": "Denies the machine_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the now_playing_control command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-now-playing-control",
+          "markdownDescription": "Denies the now_playing_control command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the now_playing_snapshot command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-now-playing-snapshot",
+          "markdownDescription": "Denies the now_playing_snapshot command without any pre-configured scope."
         },
         {
           "description": "Denies the read_source command without any pre-configured scope.",

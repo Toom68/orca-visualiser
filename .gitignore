@@ -10,3 +10,8 @@ src-tauri/target/
 # OS and tooling
 .DS_Store
 coverage/
+
+# Built only while packaging macOS; the vendored source is in third_party/.
+src-tauri/resources/mediaremote-adapter/build/
+src-tauri/resources/mediaremote-adapter/MediaRemoteAdapter.framework/*
+!src-tauri/resources/mediaremote-adapter/MediaRemoteAdapter.framework/.gitkeep
