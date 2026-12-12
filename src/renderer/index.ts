@@ -1,4 +1,4 @@
-import type { DataMode, VizEvent, VizState } from '../shared/contract';
+import type { DataMode, ShellUpdate, VizEvent, VizState } from '../shared/contract';
 import { RamChart } from './chart';
 import { buildStage, type StageRefs } from './dom';
 import { Feed } from './feed';
@@ -6,6 +6,8 @@ import { dotMatrixTextSprite } from './dither';
 import { loadFonts } from './fonts';
 import { formatGb } from './format';
 import { Hud } from './hud';
+import { RamAgentListView } from './ramlist';
+import { ShellPanel } from './shell';
 import { SpriteCache } from './sprites';
 import { Wheel } from './wheel';
 
@@ -19,9 +21,16 @@ export interface RendererOptions {
 export interface Renderer {
   readonly controlsHost: HTMLElement;
   readonly musicHost: HTMLElement;
+  /** Selection is reported outward so the app can start the shell source. */
+  onAgentSelect: ((id: string | null) => void) | null;
+  /** Programmatic select — same path as a click. */
+  selectAgent(id: string | null): void;
+  /** Agent ids currently in state, workers first (debug/test seam). */
+  agentIds(): string[];
   setSourceMode(mode: DataMode | null): void;
   setState(state: VizState): void;
   pushEvents(events: VizEvent[]): void;
+  pushShell(shell: ShellUpdate): void;
   setRecord(size: RecordSize | null): void;
   reset(): void;
   destroy(): void;
@@ -59,6 +68,8 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
   const chart = new RamChart(refs.chartCanvas, reduced);
   const hud = new Hud(refs, reduced);
   const feed = new Feed(refs.feedClip, refs.feedList, refs.feedCount, reduced);
+  const ramList = new RamAgentListView(refs.chartPanel, refs.chartAgents, refs.chartAgentsNote);
+  const shell = new ShellPanel(refs.shellPanel, refs.shellTitle, refs.shellStatus, refs.shellTail);
 
   let record: RecordSize | null = options.record;
   let latest: VizState | null = null;
@@ -224,9 +235,19 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
     refs.chartSub.textContent = `${((last.usedBytes / last.totalBytes) * 100).toFixed(0)}% of ${formatGb(last.totalBytes, 0)}${last.orcaBytes !== null ? `, Orca ${formatGb(last.orcaBytes)}` : ''}`;
   };
 
-  return {
+  const api: Renderer = {
     controlsHost: refs.controlsHost,
     musicHost: refs.musicHost,
+    onAgentSelect: null,
+    selectAgent(id) {
+      select(id);
+    },
+    agentIds() {
+      if (!latest) return [];
+      const workers = latest.agents.filter((a) => a.role === 'worker').map((a) => a.id);
+      const rest = latest.agents.filter((a) => a.role !== 'worker').map((a) => a.id);
+      return [...workers, ...rest];
+    },
     setSourceMode(mode) {
       refs.stage.dataset.sourceMode = mode ?? 'none';
       hud.setMode(mode);
@@ -239,12 +260,16 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
       wheel.setState(state);
       chart.setState(state);
       feed.setState(state);
+      ramList.setState(state);
       updateChartHeader(state);
     },
     pushEvents(events) {
       if (!events.length) return;
       wheel.pushEvents(events, performance.now());
       feed.push(events);
+    },
+    pushShell(update) {
+      shell.update(update);
     },
     setRecord(size) {
       record = size;
@@ -255,7 +280,10 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
       wheel.reset();
       chart.reset();
       feed.reset();
+      ramList.reset();
+      shell.hide();
       refs.stage.dataset.stale = '0';
+      api.onAgentSelect?.(null);
     },
     destroy() {
       destroyed = true;
@@ -266,4 +294,18 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
       void latest;
     },
   };
+
+  const select = (id: string | null): void => {
+    wheel.setSelected(id);
+    ramList.setSelected(id);
+    const node =
+      id === null || !latest ? null : (latest.agents.find((a) => a.id === id) ?? (latest.coordinator?.id === id ? latest.coordinator : null));
+    if (id === null) shell.hide();
+    else shell.setAgent(node, latest);
+    api.onAgentSelect?.(id);
+  };
+  wheel.onSelect = select;
+  ramList.onSelect = select;
+
+  return api;
 }

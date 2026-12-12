@@ -86,24 +86,25 @@ ol,ul { list-style: none; }
   gap: 0.75rem;
   padding: 0 1rem 1rem;
   --bottom-h: min(17.5rem, 30vh);
-  grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) var(--bottom-h);
   grid-template-areas:
-    "top top"
-    "arena arena"
-    "chart feed";
+    "top top top"
+    "arena arena arena"
+    "chart feed shell";
 }
 .stage[data-record="1"] { --bottom-h: 17.5rem; }
 .stage[data-layout="portrait"] {
   --bottom-h: 16rem;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto minmax(0, 1fr) 11.5rem 11rem minmax(0, 0.52fr);
+  grid-template-rows: auto auto minmax(0, 1fr) 11.5rem 11rem 11rem minmax(0, 0.52fr);
   grid-template-areas:
     "top"
     "stats"
     "wheel"
     "report"
     "chart"
+    "shell"
     "feed";
 }
 .topbar { grid-area: top; }
@@ -111,6 +112,8 @@ ol,ul { list-style: none; }
 .col-left,.col-right { grid-area: arena; }
 .chart { grid-area: chart; }
 .feed { grid-area: feed; }
+.shell { grid-area: shell; }
+.stage[data-layout="portrait"] .shell { grid-area: shell; }
 .stage[data-layout="portrait"] .arena-frame,
 .stage[data-layout="portrait"] .wheel-wrap { grid-area: wheel; }
 .stage[data-layout="portrait"] .col-left { grid-area: stats; }
@@ -523,8 +526,117 @@ ol,ul { list-style: none; }
   font-size: var(--fs-xs);
   color: var(--faint);
 }
-.chart-body { position: relative; flex: 1; min-height: 0; padding: 0 0.25rem 0.4rem; }
+.chart-body { display: flex; flex: 1; min-height: 0; padding: 0 0.25rem 0.4rem; }
+.chart-plot { position: relative; flex: 1; min-width: 0; min-height: 0; }
 .chart-canvas { position: absolute; left: 0.25rem; top: 0; display: block; }
+.chart-agents {
+  flex: none;
+  width: min(13.5rem, 34%);
+  min-width: 9rem;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+  margin-left: 0.4rem;
+  padding-left: 0.55rem;
+  overflow: hidden;
+}
+.ram-agents { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+.ram-agent {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  min-height: 1.45rem;
+  padding: 0.1rem 0.3rem;
+  font-size: var(--fs-xs);
+  color: var(--dim);
+  cursor: pointer;
+  border-radius: 2px;
+}
+.ram-agent:hover { background: rgba(255,255,255,0.05); color: var(--text); }
+.ram-agent[data-selected="1"] { color: var(--text); }
+.ram-agent[data-selected="1"]::before {
+  content: "";
+  position: absolute;
+  left: -0.55rem;
+  top: 0.28rem;
+  bottom: 0.28rem;
+  width: 2px;
+  background: var(--text);
+}
+.ram-agent[data-dead="1"] { opacity: 0.45; }
+.ram-agent-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ram-agent-value {
+  flex: none;
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--faint);
+}
+.ram-agent[data-selected="1"] .ram-agent-value { color: var(--text); }
+.ram-agent-meter {
+  position: absolute;
+  left: 0.3rem;
+  right: 0.3rem;
+  bottom: 0;
+  height: 1px;
+  background: rgba(255,255,255,0.07);
+  overflow: hidden;
+}
+.ram-agent-meter i {
+  display: block;
+  height: 100%;
+  background: var(--dim);
+  transform-origin: left center;
+}
+.ram-agent-empty { cursor: default; color: var(--faint); }
+.ram-agents-note {
+  flex: none;
+  padding-top: 0.3rem;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--faint);
+}
+
+/* ------------------------------------------------------------------ shell */
+.shell .cap { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shell-status {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--dim);
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  padding: 0.12rem 0.45rem;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shell-status[data-kind="exited"] { color: var(--done); }
+.shell-status[data-kind="error"],
+.shell-status[data-kind="none"],
+.shell-status[data-kind="unknown"] { color: var(--faint); }
+.shell-tail {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0.3rem 0.75rem 0.5rem;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  color: var(--dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 
 /* ------------------------------------------------------------------- feed */
 .feed-clip { flex: 1; min-height: 0; overflow: hidden; padding: 0.25rem 0.5rem 0.4rem; }

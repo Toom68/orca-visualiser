@@ -29,6 +29,12 @@ export interface StageRefs {
   chartCanvas: HTMLCanvasElement;
   chartValue: HTMLElement;
   chartSub: HTMLElement;
+  chartAgents: HTMLElement;
+  chartAgentsNote: HTMLElement;
+  shellPanel: HTMLElement;
+  shellTitle: HTMLElement;
+  shellStatus: HTMLElement;
+  shellTail: HTMLElement;
   feedPanel: HTMLElement;
   feedList: HTMLElement;
   feedClip: HTMLElement;
@@ -102,7 +108,15 @@ export function buildStage(root: HTMLElement): StageRefs {
         <span class="lg lg-start">start</span><span class="lg lg-done">done</span><span class="lg lg-fail">fail</span><span class="lg lg-stall">stall</span>
       </div>
     </div>
-    <div class="chart-body"><canvas class="chart-canvas" role="img" aria-label="RAM used over time as candles, with start, done, fail and stall markers"></canvas></div>
+    <div class="chart-body"><div class="chart-plot"><canvas class="chart-canvas" role="img" aria-label="RAM used over time as LED dot columns, with start, done, fail and stall markers"></canvas></div><div class="chart-agents"><ol class="ram-agents"></ol><div class="ram-agents-note"></div></div></div>
+  </section>
+
+  <section class="panel shell" aria-label="Selected agent shell">
+    <div class="panel-head">
+      <h2 class="cap cap-mono"><span class="prompt">$</span> <span class="shell-title">shell</span></h2>
+      <span class="shell-status" data-kind="none">no selection</span>
+    </div>
+    <pre class="shell-tail" tabindex="0">click an agent on the wheel — or a row in the RAM list — to tail its terminal</pre>
   </section>
 
   <section class="panel feed" aria-label="Event feed">
@@ -159,6 +173,12 @@ export function buildStage(root: HTMLElement): StageRefs {
     chartCanvas: q('.chart-canvas'),
     chartValue: q('.chart-v'),
     chartSub: q('.chart-sub'),
+    chartAgents: q('.ram-agents'),
+    chartAgentsNote: q('.ram-agents-note'),
+    shellPanel: q('.shell'),
+    shellTitle: q('.shell-title'),
+    shellStatus: q('.shell-status'),
+    shellTail: q('.shell-tail'),
     feedPanel: q('.feed'),
     feedList: q('.feed-list'),
     feedClip: q('.feed-clip'),

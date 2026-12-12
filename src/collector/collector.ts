@@ -29,6 +29,7 @@ import {
   parseRunsSource,
   parseSourceResult,
   parseTasksSource,
+  parseTerminalReadSource,
   parseWorkerShowSource,
   parseWorkersSource,
   type OrcaAgent,
@@ -146,6 +147,12 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
   let usageCursor: number | null = null;
   let dialogueCursor: number | null = null;
   let runsLoaded = false;
+  let selectedAgentId: string | null = null;
+  let shellTimer: unknown = null;
+  let shellInFlight = false;
+  let shellCursor: number | null = null;
+  let shellTail: string[] = [];
+  let shellEmitKey = '';
   let memoryObservedAtMs: number | null = null;
   let observationStartedAtMs: number | null = null;
   const events: VizEvent[] = [];
@@ -315,6 +322,104 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
     const result = await callBridge(() => bridge.readSource({ source: 'memory' }));
     memoryData = parseSourceResult(result, parseMemorySource, 'memory');
     memoryObservedAtMs = memoryData.collectedAt ?? clock.now();
+  }
+
+  /* ------------------------------------------------- selected-agent shell */
+
+  const SHELL_LIMIT = 220;
+  const SHELL_CAP = 260;
+  const SHELL_POLL_MS = 1_800;
+
+  function emitShell(agentId: string, terminal: string | null, status: 'running' | 'exited' | 'unknown' | 'none' | 'error', detail: string | null, truncated = false, force = false): void {
+    if (!onMessage || selectedAgentId !== agentId) {
+      return;
+    }
+    const key = `${agentId}|${status}|${shellTail.length}|${shellTail[shellTail.length - 1] ?? ''}|${truncated}|${detail ?? ''}`;
+    if (!force && key === shellEmitKey) {
+      return;
+    }
+    shellEmitKey = key;
+    onMessage({
+      kind: 'shell',
+      shell: {
+        agentId,
+        terminal,
+        status,
+        lines: [...shellTail],
+        truncated,
+        atMs: clock.now(),
+        detail,
+      },
+    });
+  }
+
+  function scheduleShellPoll(delayMs = SHELL_POLL_MS): void {
+    if (!selectedAgentId || stopped || shellTimer !== null) {
+      return;
+    }
+    shellTimer = setManagedTimeout(() => {
+      shellTimer = null;
+      void pollShell();
+    }, delayMs);
+  }
+
+  async function pollShell(): Promise<void> {
+    const agentId = selectedAgentId;
+    if (!agentId || stopped) {
+      return;
+    }
+    const node = state?.agents.find((agent) => agent.id === agentId) ?? (state?.coordinator?.id === agentId ? state.coordinator : null);
+    if (!node) {
+      shellTail = [];
+      emitShell(agentId, null, 'none', 'agent is not on the wheel right now');
+      scheduleShellPoll();
+      return;
+    }
+    if (!node.terminal) {
+      shellTail = [];
+      emitShell(agentId, null, 'none', 'this agent has no terminal');
+      scheduleShellPoll();
+      return;
+    }
+    if (shellInFlight) {
+      scheduleShellPoll(400);
+      return;
+    }
+    shellInFlight = true;
+    const terminal = node.terminal;
+    try {
+      // Page forward once more while the last read was cut short — keeps the
+      // tail complete without re-fetching retained output every poll.
+      for (let hop = 0; hop < 3; hop++) {
+        const result = await callBridge(() => bridge.readSource({ source: 'terminalRead', terminal, cursor: shellCursor, limit: SHELL_LIMIT }));
+        if (selectedAgentId !== agentId || stopped) {
+          return;
+        }
+        const read = parseSourceResult(result, parseTerminalReadSource, 'terminalRead');
+        if (shellCursor === null || read.nextCursor === null) {
+          shellTail = read.tail.slice(-SHELL_CAP);
+        } else {
+          shellTail = [...shellTail, ...read.tail].slice(-SHELL_CAP);
+        }
+        if (read.nextCursor !== null) {
+          shellCursor = read.nextCursor;
+        }
+        const detail = read.status === 'exited' ? 'terminal exited' : read.truncated ? 'older output no longer retained' : null;
+        emitShell(agentId, terminal, read.status, detail, read.truncated);
+        if (!read.limited || read.nextCursor === null || read.nextCursor === read.latestCursor) {
+          break;
+        }
+      }
+    } catch (error) {
+      if (selectedAgentId === agentId) {
+        emitShell(agentId, terminal, 'error', `terminal unreadable: ${errorText(error)}`);
+      }
+    } finally {
+      shellInFlight = false;
+      if (selectedAgentId === agentId) {
+        scheduleShellPoll();
+      }
+    }
   }
 
   function collectWorktreePaths(): string[] {
@@ -690,7 +795,27 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
       timersInFlight.clear();
       snapshotTimer = null;
       pendingSnapshot = null;
+      shellTimer = null;
+      shellTail = [];
+      shellCursor = null;
+      shellEmitKey = '';
       vizStateSnapshotter?.stop();
+    },
+    setSelectedAgent(agentId: string | null): void {
+      if (agentId === selectedAgentId) {
+        return;
+      }
+      selectedAgentId = agentId;
+      shellCursor = null;
+      shellTail = [];
+      shellEmitKey = '';
+      if (shellTimer !== null) {
+        clearManagedTimeout(shellTimer);
+        shellTimer = null;
+      }
+      if (agentId && started) {
+        void pollShell();
+      }
     },
     setPinnedRun(runId: string | null): void {
       pinnedRunId = runId;

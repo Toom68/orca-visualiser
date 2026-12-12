@@ -278,16 +278,38 @@ export interface VizEvent {
   sessionId?: string;
 }
 
+/** Read state of an agent terminal as the source last saw it. */
+export type ShellStatus = 'running' | 'exited' | 'unknown' | 'none' | 'error';
+
+export interface ShellUpdate {
+  agentId: string;
+  terminal: string | null;
+  status: ShellStatus;
+  /** Scrollback tail, oldest first. Empty for 'none' and usually for 'error'. */
+  lines: string[];
+  /** Older output exists but was cut by the read budget. */
+  truncated: boolean;
+  atMs: number;
+  /** Human-readable detail for 'none'/'error'/'exited', else null. */
+  detail: string | null;
+}
+
 export type StreamMessage =
   | { kind: 'hello'; version: typeof CONTRACT_VERSION; mode: DataMode; atMs: number }
   | { kind: 'snapshot'; state: VizState }
-  | { kind: 'events'; events: VizEvent[] };
+  | { kind: 'events'; events: VizEvent[] }
+  | { kind: 'shell'; shell: ShellUpdate };
 
 export interface VizSource {
   readonly mode: DataMode;
   start(onMessage: (msg: StreamMessage) => void): void;
   stop(): void;
   setPinnedRun(runId: string | null): void;
+  /**
+   * Tells the source which agent the user selected, so it can stream that
+   * agent's terminal scrollback as 'shell' messages. Read-only observation.
+   */
+  setSelectedAgent?(agentId: string | null): void;
 }
 
 export type SourceRequest =
@@ -297,6 +319,7 @@ export type SourceRequest =
   | { source: 'tasks'; runId: string }
   | { source: 'inbox'; runId: string; limit: number }
   | { source: 'workerShow'; dispatchId: string }
+  | { source: 'terminalRead'; terminal: string; cursor?: number | null; limit?: number }
   | { source: 'memory' }
   | { source: 'devinModels' }
   | { source: 'gitStats'; worktreePath: string };
