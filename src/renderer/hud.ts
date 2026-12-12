@@ -138,7 +138,7 @@ export class Hud {
     const r = this.refs;
 
     this.tRunning.set(stats.agentsRunning, now);
-    r.stats.running.sub.textContent = `${formatInt(stats.agentsRunningInRun)} in run, ${formatInt(stats.agentsTotal)} on machine`;
+    r.stats.running.sub.textContent = `${formatInt(stats.agentsRunningInRun)} in run · ${formatInt(stats.agentsTotal)} known on machine`;
     this.tOpen.set(stats.openTasks, now);
     r.stats.open.sub.textContent = state.tasks.length ? `${state.tasks.length} tasks in run` : '';
     this.tDone.set(stats.completedTasks, now);
@@ -164,13 +164,12 @@ export class Hud {
       r.topSpendWrap.hidden = true;
     }
 
-    const workers = state.agents.filter((a) => a.role === 'worker' && a.state !== 'parked').length;
     const parked = state.agents.filter((a) => a.state === 'parked').length;
-    const others = state.agents.filter((a) => a.role === 'agent').length;
+    const outside = Math.max(0, stats.agentsTotal - stats.agentsTotalInRun);
     r.wheelSub.textContent = state.run
-      ? `${workers} in run, ${state.branches.length} branches${others ? `, ${others} on machine` : ''}${parked ? `, ${parked} parked` : ''}`
-      : others
-        ? `${others} on machine`
+      ? `${formatInt(stats.agentsTotalInRun)} in run, ${state.branches.length} branches${outside ? `, ${formatInt(outside)} outside run` : ''}${parked ? `, ${parked} parked` : ''}`
+      : stats.agentsTotal
+        ? `${formatInt(stats.agentsTotal)} on machine`
         : 'no run';
 
     r.runTitle.textContent = state.run?.objective ?? 'Waiting for an Orca run';

@@ -65,6 +65,7 @@ export function mountWithSource(host: HTMLElement, source: NowPlayingSource): No
 
   host.innerHTML = `
 <section class="music-strip" data-state="playing" hidden aria-label="Now playing">
+  <div class="music-grip" role="separator" aria-label="Drag to move the now-playing strip"></div>
   <div class="music-art" aria-hidden="true"></div>
   <div class="music-copy">
     <div class="music-line music-title"><span class="music-clip"></span></div>
@@ -77,9 +78,12 @@ export function mountWithSource(host: HTMLElement, source: NowPlayingSource): No
   </div>
   <div class="music-time" aria-hidden="true"></div>
   <div class="music-progress" aria-hidden="true"><i></i></div>
+  <button type="button" class="music-collapse" aria-label="Collapse or expand the now-playing strip">–</button>
 </section>`;
 
   const strip = host.querySelector<HTMLElement>('.music-strip')!;
+  const grip = host.querySelector<HTMLElement>('.music-grip')!;
+  const collapseBtn = host.querySelector<HTMLButtonElement>('.music-collapse')!;
   const art = host.querySelector<HTMLElement>('.music-art')!;
   const titleClip = host.querySelector<HTMLElement>('.music-title .music-clip')!;
   const artistClip = host.querySelector<HTMLElement>('.music-artist .music-clip')!;
@@ -223,6 +227,91 @@ export function mountWithSource(host: HTMLElement, source: NowPlayingSource): No
     button.addEventListener('click', listener);
     return { button, listener };
   });
+
+  /* ------------------------------------------- position + collapsed state */
+  // The strip lives on .music-host inside the wheel arena. Position and the
+  // collapsed flag persist as fractions of the arena so they survive resizes.
+  const LS_MUSIC = 'ov:music';
+  interface MusicPos { fx: number; fy: number; collapsed: boolean }
+  const readPos = (): Partial<MusicPos> => {
+    try {
+      return JSON.parse(localStorage.getItem(LS_MUSIC) ?? '{}') as Partial<MusicPos>;
+    } catch {
+      return {};
+    }
+  };
+  const writePos = (): void => {
+    try {
+      const wrap = host.parentElement;
+      if (!wrap) return;
+      const b = wrap.getBoundingClientRect();
+      const r = host.getBoundingClientRect();
+      localStorage.setItem(
+        LS_MUSIC,
+        JSON.stringify({ fx: r.left / Math.max(1, b.width), fy: r.top / Math.max(1, b.height), collapsed: strip.dataset.collapsed === '1' }),
+      );
+    } catch {
+      /* storage unavailable */
+    }
+  };
+  const applyPos = (p: Partial<MusicPos>): void => {
+    if (typeof p.fx !== 'number' || typeof p.fy !== 'number') return;
+    const wrap = host.parentElement;
+    if (!wrap) return;
+    const b = wrap.getBoundingClientRect();
+    host.style.transform = 'none';
+    host.style.left = `${Math.round(p.fx * b.width)}px`;
+    host.style.top = `${Math.round(p.fy * b.height)}px`;
+    host.style.bottom = 'auto';
+  };
+  const setCollapsed = (v: boolean): void => {
+    strip.dataset.collapsed = v ? '1' : '0';
+    collapseBtn.textContent = v ? '+' : '–';
+    collapseBtn.setAttribute('aria-expanded', v ? 'false' : 'true');
+    writePos();
+  };
+  const saved = readPos();
+  if (saved.collapsed !== undefined) strip.dataset.collapsed = saved.collapsed ? '1' : '0';
+  collapseBtn.textContent = strip.dataset.collapsed === '1' ? '+' : '–';
+  // Position applies once fonts/layout settle; the strip is hidden until the
+  // first snapshot so a deferred apply is fine.
+  requestAnimationFrame(() => applyPos(saved));
+
+  const onGripDown = (e: PointerEvent): void => {
+    if (e.button !== 0) return;
+    const wrap = host.parentElement;
+    if (!wrap) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    strip.dataset.dragging = '1';
+    const b = wrap.getBoundingClientRect();
+    const r = host.getBoundingClientRect();
+    const ox = e.clientX - r.left;
+    const oy = e.clientY - r.top;
+    host.style.transform = 'none';
+    host.style.bottom = 'auto';
+    const move = (ev: PointerEvent): void => {
+      const x = Math.min(Math.max(0, ev.clientX - b.left - ox), Math.max(0, b.width - r.width));
+      const y = Math.min(Math.max(0, ev.clientY - b.top - oy), Math.max(0, b.height - r.height));
+      host.style.left = `${Math.round(x)}px`;
+      host.style.top = `${Math.round(y)}px`;
+    };
+    const up = (): void => {
+      strip.dataset.dragging = '0';
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      writePos();
+    };
+    // Window-level listeners: the host sits under pointer-events:none parents
+    // where pointer capture retargeting doesn't reach reliably.
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+  grip.addEventListener('pointerdown', onGripDown);
+  const onCollapseClick = (): void => setCollapsed(strip.dataset.collapsed !== '1');
+  collapseBtn.addEventListener('click', onCollapseClick);
   const pollTimer = setInterval(() => void poll(), POLL_MS);
   const progressTimer = setInterval(updateProgress, PROGRESS_MS);
   const fontsRefresh = () => {
@@ -238,6 +327,8 @@ export function mountWithSource(host: HTMLElement, source: NowPlayingSource): No
       clearInterval(pollTimer);
       clearInterval(progressTimer);
       for (const { button, listener } of listeners) button.removeEventListener('click', listener);
+      grip.removeEventListener('pointerdown', onGripDown);
+      collapseBtn.removeEventListener('click', onCollapseClick);
       host.replaceChildren();
     },
   };

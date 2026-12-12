@@ -26,6 +26,10 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
     (window as unknown as { __ovSelect: (id: string | null) => void; __ovAgents: () => string[] }).__ovSelect = (id) =>
       renderer.selectAgent(id);
     (window as unknown as { __ovAgents: () => string[] }).__ovAgents = () => renderer.agentIds();
+    (window as unknown as { __ovSelected: () => string | null }).__ovSelected = () => renderer.selectedId();
+    (window as unknown as { __ovNodePos: () => { id: string; x: number; y: number; r: number }[] }).__ovNodePos = () =>
+      renderer.nodePositions();
+    (window as unknown as { __ovFocusLog: { id: string; terminal: string | null; environment: string }[] }).__ovFocusLog = [];
   }
 
   const renderer: Renderer = createRenderer(root, { record, fps: params.get('fps') === '1' });
@@ -125,7 +129,9 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
   };
 
   const onKey = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape' && record) setRecord(null);
+    if (event.key !== 'Escape') return;
+    if (record) setRecord(null);
+    else if (renderer.selectedId() !== null) renderer.selectAgent(null);
   };
   window.addEventListener('keydown', onKey);
 
@@ -152,6 +158,42 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
   renderer.onAgentSelect = (id) => {
     source?.setSelectedAgent?.(id);
     refreshLifecycleView();
+  };
+
+  const requestFocus = (node: AgentNode): void => {
+    const environment = node.hostId && node.hostId !== 'local' ? node.hostId : 'local';
+    if (import.meta.env.DEV) {
+      (window as unknown as { __ovFocusLog: { id: string; terminal: string | null; environment: string }[] }).__ovFocusLog.push({
+        id: node.id,
+        terminal: node.terminal,
+        environment,
+      });
+    }
+    if (!node.terminal) {
+      pushLifecycleEvent(node, 'cannot focus in Orca — no live terminal handle on record');
+      return;
+    }
+    if (!lifecycleBridge?.agentLifecycle) {
+      pushLifecycleEvent(node, 'cannot focus in Orca — no bridge outside the desktop app');
+      return;
+    }
+    void lifecycleBridge
+      .agentLifecycle({ op: 'focus', terminal: node.terminal, environment })
+      .then((res) => {
+        if (res.ok) pushLifecycleEvent(node, 'focused in Orca');
+        else pushLifecycleEvent(node, `focus failed — ${res.error ?? 'unknown error'}`);
+        refresh();
+      })
+      .catch((error) => {
+        pushLifecycleEvent(node, `focus failed — ${error instanceof Error ? error.message : String(error)}`);
+        refresh();
+      });
+  };
+
+  renderer.onAgentFocus = (id) => {
+    if (!latestRaw) return;
+    const node = latestRaw.agents.find((a) => a.id === id) ?? (latestRaw.coordinator?.id === id ? latestRaw.coordinator : null);
+    if (node) requestFocus(node);
   };
 
   renderer.onLifecycleAction = (action) => {

@@ -4,6 +4,7 @@ import { RamChart } from './chart';
 import { buildStage, type StageRefs } from './dom';
 import { Feed } from './feed';
 import { dotMatrixTextSprite } from './dither';
+import { clamp } from './ease';
 import { loadFonts } from './fonts';
 import { formatGb } from './format';
 import { Hud } from './hud';
@@ -24,6 +25,8 @@ export interface Renderer {
   readonly musicHost: HTMLElement;
   /** Selection is reported outward so the app can start the shell source. */
   onAgentSelect: ((id: string | null) => void) | null;
+  /** Double-click on a node asks the app to focus that agent (e.g. its Orca terminal). */
+  onAgentFocus: ((id: string) => void) | null;
   /** Lifecycle button / ghost-toggle presses are reported outward; the app owns the write path. */
   onLifecycleAction: ((action: LifecycleAction) => void) | null;
   /** Programmatic select — same path as a click. */
@@ -34,6 +37,10 @@ export interface Renderer {
   setLifecycleView(view: LifecycleView): void;
   /** Agent ids currently in state, workers first (debug/test seam). */
   agentIds(): string[];
+  /** Hit-testable node positions in canvas CSS px (debug/test seam). */
+  nodePositions(): { id: string; x: number; y: number; r: number }[];
+  /** Reset wheel camera: rotation and zoom back to defaults. */
+  resetView(): void;
   setSourceMode(mode: DataMode | null): void;
   setState(state: VizState): void;
   pushEvents(events: VizEvent[]): void;
@@ -184,6 +191,83 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
   ro.observe(refs.feedClip);
   const onResize = (): void => apply();
   window.addEventListener('resize', onResize);
+
+  /* ------------------------------------------------- split handles + view */
+  // Sizes persist across sessions; everything is stored in px so it survives
+  // the stage's font scaling.
+  const LS = 'ov:layout';
+  const readLayout = (): { bottom?: number; railL?: number; railR?: number } => {
+    try {
+      return JSON.parse(localStorage.getItem(LS) ?? '{}') as { bottom?: number; railL?: number; railR?: number };
+    } catch {
+      return {};
+    }
+  };
+  const saved = readLayout();
+  if (saved.bottom) refs.stage.style.setProperty('--bottom-h', `${saved.bottom}px`);
+  if (saved.railL) refs.stage.style.setProperty('--rail-l', `${saved.railL}px`);
+  if (saved.railR) refs.stage.style.setProperty('--rail-r', `${saved.railR}px`);
+  const persistLayout = (): void => {
+    try {
+      localStorage.setItem(
+        LS,
+        JSON.stringify({
+          ...readLayout(),
+          bottom: refs.chartPanel.getBoundingClientRect().height || undefined,
+          railL: refs.colLeft.offsetWidth || undefined,
+          railR: refs.colRight.offsetWidth || undefined,
+        }),
+      );
+    } catch {
+      /* storage unavailable */
+    }
+  };
+  const dragSplit = (el: HTMLElement, start: () => number, onMove: (size: number, dx: number, dy: number) => void): void => {
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      el.setPointerCapture(e.pointerId);
+      el.dataset.active = '1';
+      const x0 = e.clientX;
+      const y0 = e.clientY;
+      const size0 = start();
+      const move = (ev: PointerEvent): void => onMove(size0, ev.clientX - x0, ev.clientY - y0);
+      const up = (): void => {
+        el.dataset.active = '0';
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        persistLayout();
+      };
+      // Window-level listeners: elements under pointer-events:none ancestors
+      // don't get capture retargeting reliably, and it costs nothing elsewhere.
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+    });
+  };
+  dragSplit(
+    refs.splitBottom,
+    () => refs.chartPanel.getBoundingClientRect().height,
+    (size, _dx, dy) => refs.stage.style.setProperty('--bottom-h', `${clamp(size - dy, 120, refs.stage.clientHeight * 0.6)}px`),
+  );
+  dragSplit(
+    refs.splitLeft,
+    () => refs.colLeft.offsetWidth,
+    (size, dx) => {
+      refs.stage.style.setProperty('--rail-l', `${clamp(size + dx, 140, refs.stage.clientWidth * 0.34)}px`);
+      apply();
+    },
+  );
+  dragSplit(
+    refs.splitRight,
+    () => refs.colRight.offsetWidth,
+    (size, dx) => {
+      refs.stage.style.setProperty('--rail-r', `${clamp(size - dx, 140, refs.stage.clientWidth * 0.4)}px`);
+      apply();
+    },
+  );
+  refs.viewReset.addEventListener('click', () => api.resetView());
   const onReduced = (): void => {
     wheel.setReducedMotion(reduced());
     refs.stage.dataset.reduced = reduced() ? '1' : '0';
@@ -248,6 +332,7 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
     controlsHost: refs.controlsHost,
     musicHost: refs.musicHost,
     onAgentSelect: null,
+    onAgentFocus: null,
     onLifecycleAction: null,
     selectAgent(id) {
       select(id);
@@ -263,6 +348,12 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
       const workers = latest.agents.filter((a) => a.role === 'worker').map((a) => a.id);
       const rest = latest.agents.filter((a) => a.role !== 'worker').map((a) => a.id);
       return [...workers, ...rest];
+    },
+    nodePositions() {
+      return wheel.nodePositions();
+    },
+    resetView() {
+      wheel.resetView();
     },
     setSourceMode(mode) {
       refs.stage.dataset.sourceMode = mode ?? 'none';
@@ -322,6 +413,7 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
     api.onAgentSelect?.(id);
   };
   wheel.onSelect = select;
+  wheel.onFocus = (id) => api.onAgentFocus?.(id);
   ramList.onSelect = select;
   shell.onAction = (kind) => {
     if (kind === 'toggleGhosts') {

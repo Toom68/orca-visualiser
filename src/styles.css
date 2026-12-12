@@ -280,7 +280,11 @@ ol,ul { list-style: none; }
   width: 100%;
   height: 100%;
   display: block;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
 }
+.wheel-canvas[data-dragging="1"] { cursor: grabbing; }
 .col-left,.col-right {
   position: relative;
   z-index: 2;
@@ -290,9 +294,58 @@ ol,ul { list-style: none; }
   padding: 1.15rem 0;
   pointer-events: none;
 }
-.col-left { justify-self: start; width: 18rem; padding-left: 1.5rem; }
+.col-left { justify-self: start; width: var(--rail-l, 18rem); padding-left: 1.5rem; }
 .col-left .cap { flex-direction: column; gap: 0.35rem; }
-.col-right { justify-self: end; width: 22rem; padding-right: 1.5rem; gap: 1.1rem; }
+.col-right { justify-self: end; width: var(--rail-r, 22rem); padding-right: 1.5rem; gap: 1.1rem; }
+
+/* Split handles: hairline affordances — the only chrome is the cursor and a
+   dotted band on hover/drag, matching the dither grammar of the canvas. */
+.split { pointer-events: auto; z-index: 7; }
+.split-rail { position: absolute; top: 0; bottom: 0; width: 11px; cursor: col-resize; }
+.col-left .split-rail { right: -6px; }
+.col-right .split-rail { left: -6px; }
+.split-bottom {
+  position: relative;
+  grid-row: 3;
+  grid-column: 1 / -1;
+  align-self: start;
+  justify-self: stretch;
+  height: 11px;
+  margin-top: -6px;
+  cursor: row-resize;
+}
+.split::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.15s;
+  background-image: radial-gradient(circle, rgba(230, 228, 223, 0.5) 1px, transparent 1px);
+  background-size: 5px 5px;
+}
+.split:hover::after,
+.split[data-active="1"]::after { opacity: 1; }
+.stage[data-layout="portrait"] .split { display: none; }
+
+.view-reset {
+  position: absolute;
+  right: 0.7rem;
+  bottom: 0.65rem;
+  z-index: 6;
+  pointer-events: auto;
+  appearance: none;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: var(--bg);
+  color: var(--faint);
+  font: 500 9.5px/1 var(--font-mono);
+  letter-spacing: 0.08em;
+  padding: 0.4rem 0.55rem;
+  cursor: pointer;
+}
+.view-reset:hover { color: var(--text); border-color: rgba(230, 228, 223, 0.32); }
+.stage[data-layout="portrait"] .view-reset,
+.stage[data-record="1"] .view-reset { display: none; }
 .cap {
   display: flex;
   align-items: baseline;
@@ -1196,6 +1249,63 @@ ol,ul { list-style: none; }
   transform: scaleX(0);
   transform-origin: 0 50%;
 }
+/* Drag grip: a dotted spine down the left edge — the same dither grammar as
+   the split handles. The collapse button parks in the top-right corner. */
+.music-grip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0.62rem;
+  cursor: grab;
+  touch-action: none;
+}
+.music-grip::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 3px;
+  width: 3px;
+  opacity: 0.45;
+  background-image: radial-gradient(circle, var(--faint) 1px, transparent 1px);
+  background-size: 3px 6px;
+}
+.music-strip[data-dragging="1"] .music-grip { cursor: grabbing; }
+.music-strip[data-dragging="1"] .music-grip::after,
+.music-grip:hover::after { opacity: 1; }
+.music-collapse {
+  position: absolute;
+  top: 0.28rem;
+  right: 0.34rem;
+  appearance: none;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: var(--bg);
+  color: var(--faint);
+  font: 500 max(10px, 0.68rem)/1 var(--font-mono);
+  width: 1.15rem;
+  height: 1.15rem;
+  padding: 0;
+  cursor: pointer;
+}
+.music-collapse:hover { color: var(--text); border-color: rgba(230,228,223,0.34); }
+/* Collapsed: a quiet plate — art + title only, everything else hidden. */
+.music-strip[data-collapsed="1"] {
+  grid-template-columns: 2.6rem minmax(0, 1fr);
+  min-height: 0;
+  padding: 0.3rem 0.55rem 0.34rem 0.3rem;
+}
+.music-strip[data-collapsed="1"] .music-art {
+  width: 2.6rem;
+  height: 2.6rem;
+  grid-row: 1;
+}
+.music-strip[data-collapsed="1"] .music-copy { grid-row: 1; padding-top: 0.15rem; }
+.music-strip[data-collapsed="1"] .music-artist,
+.music-strip[data-collapsed="1"] .music-transport,
+.music-strip[data-collapsed="1"] .music-time,
+.music-strip[data-collapsed="1"] .music-progress { display: none; }
 .stage[data-compact="1"] .music-host { bottom: 0.45rem; width: min(22rem, calc(100% - 1rem)); }
 .stage[data-compact="1"] .music-strip { grid-template-columns: 3.375rem minmax(0,1fr) auto; min-height: 4.35rem; padding: 0.35rem 0.5rem 0.55rem; }
 .stage[data-compact="1"] .music-art { width: 3.375rem; height: 3.375rem; }

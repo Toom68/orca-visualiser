@@ -42,6 +42,10 @@ export interface StageRefs {
   feedCount: HTMLElement;
   fps: HTMLElement;
   musicHost: HTMLElement;
+  splitBottom: HTMLElement;
+  splitLeft: HTMLElement;
+  splitRight: HTMLElement;
+  viewReset: HTMLButtonElement;
 }
 
 const FIN_PATH = 'M3 20 C 9 18, 14 10, 17.6 2.6 C 18.8 10, 22.4 16, 29 20 Z';
@@ -76,9 +80,11 @@ export function buildStage(root: HTMLElement): StageRefs {
   </header>
 
   <div class="arena-frame"></div>
-  <div class="wheel-wrap"><canvas class="wheel-canvas" role="img" aria-label="Agent wheel: orchestrator node in the centre, workers on the inner ring, unaffiliated agents clustered by project on the satellite ring, branches on the outer ring"></canvas><div class="music-host"></div></div>
+  <div class="wheel-wrap"><canvas class="wheel-canvas" role="img" aria-label="Agent constellation: the person node in the centre, agents grouped on project orbit rings"></canvas><div class="music-host"></div><button type="button" class="view-reset" title="Reset constellation view (rotation and zoom)">reset view</button></div>
+  <div class="split split-bottom" role="separator" aria-orientation="horizontal" aria-label="Resize bottom panels"></div>
 
   <section class="col-left" aria-label="Run counters">
+    <div class="split split-rail" data-rail="left" role="separator" aria-orientation="vertical" aria-label="Resize stats rail"></div>
     <h2 class="cap">Machine wheel <span class="cap-sub" data-wheel-sub></span></h2>
     <dl class="stats">
       ${STAT_DEFS.map(
@@ -89,6 +95,7 @@ export function buildStage(root: HTMLElement): StageRefs {
   </section>
 
   <section class="col-right" aria-label="Latest report and tasks">
+    <div class="split split-rail" data-rail="right" role="separator" aria-orientation="vertical" aria-label="Resize report rail"></div>
     <div class="verdict" data-outcome="none">
       <div class="verdict-head"><h2 class="cap">Latest report</h2><span class="verdict-ago"></span></div>
       <div class="verdict-word">n/a</div>
@@ -194,5 +201,9 @@ export function buildStage(root: HTMLElement): StageRefs {
     feedCount: q('.feed-count'),
     fps: q('.fps'),
     musicHost: q('.music-host'),
+    splitBottom: q('.split-bottom'),
+    splitLeft: q('[data-rail="left"]'),
+    splitRight: q('[data-rail="right"]'),
+    viewReset: q('.view-reset'),
   };
 }

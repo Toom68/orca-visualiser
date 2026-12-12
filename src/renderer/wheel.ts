@@ -4,7 +4,7 @@ import { TAU, angleDelta, clamp, damp, easeInOutCubic, easeOutBack, easeOutCubic
 import { mono, ui } from './fonts';
 import { ADDED_HEX, DIM_HEX, FAINT_HEX, PAPER_HEX, REMOVED_HEX, STALL_HEX, STATE_HEX, TOOL_HEX } from './palette';
 import { formatLines, modelLabel, monogram, taskLabel, truncate } from './format';
-import { orchestratorHubModel, hubNodeRadius } from './hub';
+import { layoutRings } from './constellation';
 import { densityForState, visibilityForState } from './state-visuals';
 import { SpriteCache, type TextSprite } from './sprites';
 import { Camera, hitTestNode } from './camera';
@@ -25,6 +25,8 @@ interface NodeView {
   id: string;
   kind: 'worker' | 'agent';
   data: AgentNode;
+  /** Lowercased project key — which orbit ring this member belongs to. */
+  ringKey: string;
   angle: number;
   radius: number;
   appear: number;
@@ -104,15 +106,23 @@ interface LabelItem {
   branch: BranchView | null;
 }
 
-/** Project name above a satellite neighbourhood; fades like node labels do. */
-interface GroupLabelView {
+/** One orbit ring per project checkout; centre + radius ease toward targets. */
+interface RingView {
   key: string;
-  sprite: TextSprite | null;
-  epoch: number;
+  label: string;
+  x: number;
+  y: number;
+  r: number;
+  tx: number;
+  ty: number;
+  tr: number;
+  nodeR: number;
   vis: number;
-  want: number;
-  lx: number;
-  ly: number;
+  members: NodeView[];
+  nameSprite: TextSprite | null;
+  countSprite: TextSprite | null;
+  liveCount: number;
+  epoch: number;
 }
 
 const MAX_PULSES = 64;
@@ -194,22 +204,13 @@ export class Wheel {
   private bg: HTMLCanvasElement | null = null;
   private epoch = 1;
 
-  private rotW = 0;
-  private rotB = 0;
-  private rotS = 0;
+  private rotC = 0;
   private time = 0;
 
   private state: VizState | null = null;
-  private hubAppear = 0;
-  private hubFlash = 0;
-  private hubState: AgentState = 'unknown';
-  private hubDensity = densityForState('unknown');
-  private hubLabel: Label = { a: null, b: null, c: null, d: null, epoch: 0 };
-  private hubKey = '';
-
   private workers = new Map<string, NodeView>();
   private satellites = new Map<string, NodeView>();
-  private groupLabels = new Map<string, GroupLabelView>();
+  private rings = new Map<string, RingView>();
   private hostById = new Map<string, HostInfo>();
   private branches = new Map<string, BranchView>();
   private workerOrder: NodeView[] = [];
@@ -225,14 +226,8 @@ export class Wheel {
   private scratch = { x: 0, y: 0 };
   private scratch2 = { x: 0, y: 0 };
 
-  private hubR = 60;
-  private rw = 130;
-  private rs = 180;
-  private nodeR = 20;
+  private personR = 18;
   private stats = { workers: 0, agents: 0, branches: 0 };
-  private personX = 0;
-  private personY = 0;
-  private personR = 8;
   private personLabel: TextSprite | null = null;
   private personLabelEpoch = 0;
 
@@ -250,6 +245,9 @@ export class Wheel {
   /** Fires on click-select (id) or click on empty space (null). */
   onSelect: ((id: string | null) => void) | null = null;
 
+  /** Fires on double-click over a node — the app decides what focusing means. */
+  onFocus: ((id: string) => void) | null = null;
+
   constructor(
     private canvas: HTMLCanvasElement,
     sprites: SpriteCache,
@@ -262,6 +260,7 @@ export class Wheel {
     canvas.addEventListener('pointermove', this.onPointerMove);
     canvas.addEventListener('pointerup', this.onPointerUp);
     canvas.addEventListener('pointercancel', this.onPointerCancel);
+    canvas.addEventListener('dblclick', this.onDblClick);
     canvas.addEventListener('wheel', this.onWheel, { passive: false });
     for (let i = 0; i < MAX_PULSES; i++) {
       this.pulses.push({ active: false, t0: 0, dur: 1000, fromId: '', toId: '', toBranch: false, color: '#fff', curved: false, burst: false, person: false });
@@ -304,7 +303,7 @@ export class Wheel {
     ctx.fillRect(x - 1, y - r - 8, 2, 3);
   }
 
-  private pointerPos(e: PointerEvent): { x: number; y: number; angle: number } {
+  private pointerPos(e: MouseEvent): { x: number; y: number; angle: number } {
     const rect = this.canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
@@ -320,6 +319,7 @@ export class Wheel {
     this.pX0 = p.x;
     this.pY0 = p.y;
     this.pLastT = performance.now();
+    this.canvas.dataset.dragging = '1';
     this.camera.grab(p.angle);
     try {
       this.canvas.setPointerCapture(e.pointerId);
@@ -341,6 +341,7 @@ export class Wheel {
   private onPointerUp = (e: PointerEvent): void => {
     if (!this.pDown || e.pointerId !== this.pId) return;
     this.pDown = false;
+    this.canvas.dataset.dragging = '0';
     const p = this.pointerPos(e);
     if (!this.pMoved) {
       const hit = this.hitTest(p.x, p.y);
@@ -352,28 +353,46 @@ export class Wheel {
   private onPointerCancel = (e: PointerEvent): void => {
     if (e.pointerId !== this.pId) return;
     this.pDown = false;
+    this.canvas.dataset.dragging = '0';
     this.camera.release(false);
+  };
+
+  private onDblClick = (e: MouseEvent): void => {
+    const p = this.pointerPos(e);
+    const hit = this.hitTest(p.x, p.y);
+    if (hit !== null) this.onFocus?.(hit);
   };
 
   private onWheel = (e: WheelEvent): void => {
     e.preventDefault();
-    this.camera.zoomBy(e.deltaY / 120);
+    this.camera.zoomBy(-e.deltaY / 120);
   };
 
   private hitTest(x: number, y: number): string | null {
-    const coord = this.state?.coordinator ?? null;
     const items: { id: string; x: number; y: number; r: number }[] = [];
-    if (coord) items.push({ id: coord.id, x: this.cx, y: this.cy, r: this.hubR });
     for (const v of this.workers.values()) if (v.alpha > 0.3) items.push(v);
     for (const v of this.satellites.values()) if (v.alpha > 0.3) items.push(v);
     const hit = hitTestNode(items, x, y);
     return hit ? hit.id : null;
   }
 
+  /** Return the camera to its default detent and zero rotation. */
+  resetView(): void {
+    this.camera.reset();
+  }
+
+  /** Hit-testable node positions in canvas CSS px — the CDP harness's truth. */
+  nodePositions(): { id: string; x: number; y: number; r: number }[] {
+    const out: { id: string; x: number; y: number; r: number }[] = [];
+    for (const v of this.workers.values()) if (v.alpha > 0.3) out.push({ id: v.id, x: v.x, y: v.y, r: v.r });
+    for (const v of this.satellites.values()) if (v.alpha > 0.3) out.push({ id: v.id, x: v.x, y: v.y, r: v.r });
+    return out;
+  }
+
   reset(): void {
     this.workers.clear();
     this.satellites.clear();
-    this.groupLabels.clear();
+    this.rings.clear();
     this.hostById.clear();
     this.branches.clear();
     this.workerOrder = [];
@@ -382,11 +401,6 @@ export class Wheel {
     this.labelOrder = [];
     this.state = null;
     this.firstState = true;
-    this.hubAppear = 0;
-    this.hubFlash = 0;
-    this.hubState = 'unknown';
-    this.hubDensity = densityForState('unknown');
-    this.hubKey = '';
     this.selectedId = null;
     this.camera.reset();
     this.zoomApplied = -1;
@@ -415,34 +429,74 @@ export class Wheel {
     this.R = Math.max(70, Math.max(hLimit * 0.62, Math.min(hLimit, wLimit))) * this.camera.zoom;
     this.cx = this.insetL + free / 2;
     this.cy = this.cssH / 2 + 2;
-    if (this.cx - this.R - 60 < 0 || this.cx + this.R + 60 > this.cssW) this.cx = this.cssW / 2;
-    this.hubR = this.R * 0.3;
-    this.rw = this.R * 0.6;
-    this.rs = this.R * 0.8;
-    this.recomputeNodeSize();
-    this.layoutPerson();
+    // The person anchors the constellation: a modest centre node, not a hub.
+    this.personR = clamp(this.R * 0.11, 12, 30);
+    this.relayoutRings();
   }
 
-  private layoutPerson(): void {
-    const free = Math.max(120, this.cssW - this.insetL - this.insetR);
-    const rightEdge = this.insetL + free;
-    const offset = Math.min(this.R * 1.34, Math.max(this.R * 1.08, free / 2 - 34));
-    let x = this.cx + offset;
-    let y = this.cy + this.R * 0.03;
-    const crowded = x - (this.cx + this.R * 1.18) < 18 || x + 28 > rightEdge;
-    if (crowded) {
-      x = rightEdge - 32;
-      y = this.cy - this.R * 0.86;
+  /**
+   * Recompute ring membership + target placements from the live node maps.
+   * Ring centres ease toward targets in update(), so layout never pops.
+   */
+  private relayoutRings(): void {
+    const members = [...this.workers.values(), ...this.satellites.values()].filter((v) => !v.gone);
+    for (const v of members) v.ringKey = (v.data.project ?? v.data.repo ?? 'other').toLowerCase();
+    const byRing = new Map<string, NodeView[]>();
+    for (const v of members) {
+      const list = byRing.get(v.ringKey);
+      if (list) list.push(v);
+      else byRing.set(v.ringKey, [v]);
     }
-    this.personR = clamp(this.R * 0.038, 6, 10);
-    this.personX = clamp(x, this.insetL + 24, Math.max(this.insetL + 24, rightEdge - 24));
-    this.personY = clamp(y, 32, this.cssH - 32);
-  }
-
-  private recomputeNodeSize(): void {
-    const n = Math.max(1, this.workerOrder.length);
-    const spacing = (TAU * this.rw) / n;
-    this.nodeR = clamp(Math.min(this.R * 0.105, spacing * 0.38), 7, 44);
+    const specs = [...byRing.entries()].map(([key, list]) => ({
+      key,
+      label: list[0]!.data.project ?? list[0]!.data.repo ?? 'other',
+      count: list.length,
+    }));
+    const zoom = this.camera.zoom;
+    for (const p of layoutRings(specs, this.cx, this.cy, this.cssW, this.cssH, this.insetL, this.insetR)) {
+      const tr = p.r * zoom;
+      const list = byRing.get(p.key)!;
+      const spec = specs.find((s) => s.key === p.key)!;
+      // Within a ring, same-host members sit adjacent — host grouping reads
+      // spatially without any hue-coding, and state ordering keeps the most
+      // active agents together.
+      list.sort(
+        (a, b) =>
+          this.satelliteHostSortKey(a).localeCompare(this.satelliteHostSortKey(b)) ||
+          stateRank(a.data) - stateRank(b.data) ||
+          a.id.localeCompare(b.id),
+      );
+      let g = this.rings.get(p.key);
+      if (!g) {
+        g = {
+          key: p.key,
+          label: spec.label,
+          x: p.x,
+          y: p.y,
+          r: tr,
+          tx: p.x,
+          ty: p.y,
+          tr,
+          nodeR: 16,
+          vis: 0,
+          members: [],
+          nameSprite: null,
+          countSprite: null,
+          liveCount: -1,
+          epoch: 0,
+        };
+        this.rings.set(p.key, g);
+      }
+      g.label = spec.label;
+      g.tx = p.x;
+      g.ty = p.y;
+      g.tr = tr;
+      g.nodeR = clamp(((TAU * tr) / Math.max(1, list.length)) * 0.36, 7, 40);
+      g.members = list;
+    }
+    for (const [key, g] of this.rings) {
+      if (!byRing.has(key)) this.rings.delete(key);
+    }
   }
 
   private buildBackground(): void {
@@ -451,38 +505,28 @@ export class Wheel {
     c.height = this.canvas.height;
     const g = c.getContext('2d')!;
     g.scale(this.bs, this.bs);
-    const { cx, cy, R } = this;
+    const { cx, cy } = this;
     g.fillStyle = '#0e0f10';
     g.fillRect(0, 0, this.cssW, this.cssH);
 
-    const rings = new DotBatch(this.bs);
-    for (const [f, spacing, size] of [
-      [this.rw / R, 5.4, 1.55],
-      [this.rs / R, 5.8, 1.35],
-      [1.0, 5.2, 1.7],
-      [1.17, 6.2, 1.25],
-    ] as const) {
-      rings.arc(cx, cy, R * f, 0, TAU, { spacing, size, closed: true });
-    }
-    rings.arc(cx, cy, R + 7, 0, TAU, { spacing: 5.6, size: 1.55, closed: true });
-    g.fillStyle = PAPER_HEX;
-    g.globalAlpha = 0.13;
-    rings.fill(g);
-
-    const ticks = new DotBatch(this.bs);
-    const count = 96;
+    // A small dial ring around the person: the constellation's only fixed
+    // structure — the orbit circles themselves are drawn live so they can dim.
+    const dial = new DotBatch(this.bs);
+    dial.arc(cx, cy, this.personR + 14, 0, TAU, { spacing: 5.6, size: 1.4, closed: true });
+    const count = 48;
     for (let i = 0; i < count; i++) {
       const a = (i / count) * TAU;
-      const long = i % 8 === 0;
-      const r0 = R * 1.13;
-      const r1 = R * (long ? 1.18 : 1.155);
-      ticks.line(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0, cx + Math.cos(a) * r1, cy + Math.sin(a) * r1, {
+      const long = i % 6 === 0;
+      const r0 = this.personR + 22;
+      const r1 = this.personR + (long ? 30 : 26);
+      dial.line(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0, cx + Math.cos(a) * r1, cy + Math.sin(a) * r1, {
         spacing: 3,
-        size: long ? 1.35 : 1.05,
+        size: long ? 1.2 : 0.95,
       });
     }
-    g.globalAlpha = 0.09;
-    ticks.fill(g);
+    g.fillStyle = PAPER_HEX;
+    g.globalAlpha = 0.12;
+    dial.fill(g);
     g.globalAlpha = 1;
     this.bg = c;
   }
@@ -497,34 +541,20 @@ export class Wheel {
 
     const workers = state.agents.filter((a) => a.role === 'worker');
     const agents = state.agents.filter((a) => a.role === 'agent');
-    this.syncNodes(this.workers, this.workerOrder, workers, 'worker', first);
+    // The coordinator is a member like every other agent — it sits on its
+    // own project's ring; only the person anchors the centre.
+    const coord = state.coordinator ? [{ ...state.coordinator, role: 'worker' as const }] : [];
+    this.syncNodes(this.workers, this.workerOrder, [...workers, ...coord], 'worker', first);
     this.syncNodes(this.satellites, this.satelliteOrder, agents, 'agent', first);
     this.workerOrder = this.workerOrder.filter((v) => !v.leaving);
     this.satelliteOrder = this.satelliteOrder.filter((v) => !v.leaving);
-    // Satellites cluster by host, then project: stable-sort the ring so
-    // same-host agents occupy adjacent slots and the group arcs read as
-    // per-host neighbourhoods with project arcs nested inside them.
-    this.satelliteOrder.sort(
-      (a, b) =>
-        this.satelliteHostSortKey(a).localeCompare(this.satelliteHostSortKey(b)) ||
-        this.satelliteProjectKey(a).localeCompare(this.satelliteProjectKey(b)) ||
-        a.id.localeCompare(b.id),
-    );
     this.syncBranches(state.branches, first);
-    this.recomputeNodeSize();
+    this.relayoutRings();
 
     this.stats.workers = workers.length;
     this.stats.agents = agents.length;
     this.stats.branches = state.branches.length;
 
-    const hubState: AgentState = orchestratorHubModel(state.run, state.coordinator).state;
-    if (hubState !== this.hubState) this.hubFlash = 1;
-    this.hubState = hubState;
-    const key = `${state.run?.id ?? ''}|${state.run?.objective ?? ''}|${state.coordinator?.id ?? ''}|${state.coordinator?.agent ?? ''}|${state.coordinator?.model ?? ''}|${state.coordinator?.title ?? ''}|${state.coordinator?.currentTaskTitle ?? ''}|${state.coordinator?.devinSessionId ?? ''}`;
-    if (key !== this.hubKey) {
-      this.hubKey = key;
-      this.hubLabel.epoch = 0;
-    }
     this.rebuildLabelOrder();
   }
 
@@ -539,6 +569,7 @@ export class Wheel {
           id: data.id,
           kind,
           data,
+          ringKey: '',
           angle: 0,
           radius: 0,
           appear: 0,
@@ -566,10 +597,10 @@ export class Wheel {
           ly: 0,
         };
         fresh++;
-        v.radius = this.hubR * 0.4;
+        v.radius = this.personR * 0.6;
         map.set(data.id, v);
         order.push(v);
-        v.angle = this.slotAngleFor(kind, order.length - 1, order.length);
+        v.angle = this.slotAngleFor(order.length - 1, order.length);
       } else {
         if (v.leaving) {
           v.leaving = false;
@@ -646,34 +677,6 @@ export class Wheel {
     }
   }
 
-  private satelliteProjectKey(v: NodeView): string {
-    return (v.data.project ?? v.data.repo ?? 'other').toLowerCase();
-  }
-
-  private satelliteProjectLabel(v: NodeView): string {
-    return v.data.project ?? v.data.repo ?? 'other';
-  }
-
-  /** Contiguous same-project runs along the satellite ring, in ring order. */
-  private satelliteGroups(): { key: string; label: string; a0: number; a1: number; count: number }[] {
-    const groups: { key: string; label: string; a0: number; a1: number; count: number }[] = [];
-    for (const v of this.satelliteOrder) {
-      if (v.leaving || v.appear <= 0.05) {
-        continue;
-      }
-      const key = this.satelliteProjectKey(v);
-      const angle = v.angle + this.rotS;
-      const last = groups[groups.length - 1];
-      if (last && last.key === key) {
-        last.a1 = Math.max(last.a1, angle);
-        last.count++;
-        continue;
-      }
-      groups.push({ key, label: this.satelliteProjectLabel(v), a0: angle, a1: angle, count: 1 });
-    }
-    return groups;
-  }
-
   /* ------------------------------------------------------------ host info */
 
   private satelliteHostSortKey(v: NodeView): string {
@@ -709,22 +712,19 @@ export class Wheel {
     }
   }
 
-  /** Contiguous same-host runs along the satellite ring, in ring order. */
-  private hostGroups(): { key: string; label: string; state: HostInfo['state']; a0: number; a1: number; count: number }[] {
-    const groups: { key: string; label: string; state: HostInfo['state']; a0: number; a1: number; count: number }[] = [];
-    for (const v of this.satelliteOrder) {
-      if (v.leaving || v.appear <= 0.05) {
-        continue;
-      }
+  /** Contiguous same-host runs along a ring's orbit, in orbit order. */
+  private ringHostGroups(g: RingView): { key: string; state: HostInfo['state']; a0: number; a1: number }[] {
+    const groups: { key: string; state: HostInfo['state']; a0: number; a1: number }[] = [];
+    for (const v of g.members) {
+      if (v.leaving || v.appear <= 0.05) continue;
       const key = this.hostKeyFor(v.data.hostId);
-      const angle = v.angle + this.rotS;
+      const angle = v.angle + this.rotC;
       const last = groups[groups.length - 1];
       if (last && last.key === key) {
         last.a1 = Math.max(last.a1, angle);
-        last.count++;
         continue;
       }
-      groups.push({ key, label: this.hostNameFor(key, v.data.host), state: this.hostStateFor(key), a0: angle, a1: angle, count: 1 });
+      groups.push({ key, state: this.hostStateFor(key), a0: angle, a1: angle });
     }
     return groups;
   }
@@ -743,9 +743,20 @@ export class Wheel {
     this.labelOrder = items;
   }
 
-  private slotAngleFor(kind: 'worker' | 'agent', index: number, count: number): number {
-    const base = kind === 'worker' ? -Math.PI / 2 : -Math.PI / 2 + Math.PI / Math.max(3, count);
-    return base + (index / Math.max(1, count)) * TAU;
+  private slotAngleFor(index: number, count: number): number {
+    return -Math.PI / 2 + (index / Math.max(1, count)) * TAU;
+  }
+
+  /** Which project ring a churn branch belongs to — membership is truth. */
+  private branchRingKey(b: BranchView): string | null {
+    for (const id of b.data.agentIds) {
+      const v = this.workers.get(id) ?? this.satellites.get(id);
+      if (v) return v.ringKey;
+    }
+    const repo = b.data.repo?.split(/[\\/]/).filter(Boolean).pop()?.toLowerCase();
+    if (repo && this.rings.has(repo)) return repo;
+    if (this.rings.has('other')) return 'other';
+    return this.rings.keys().next().value ?? null;
   }
 
   /* --------------------------------------------------------------- events */
@@ -776,7 +787,6 @@ export class Wheel {
         case 'state_changed': {
           const v = ev.agentId ? this.workers.get(ev.agentId) ?? this.satellites.get(ev.agentId) : undefined;
           if (v) v.flash = Math.max(v.flash, ev.type === 'stall_detected' ? 1 : 0.8);
-          else if (ev.agentId && this.state?.coordinator?.id === ev.agentId) this.hubFlash = 1;
           break;
         }
         default:
@@ -844,13 +854,14 @@ export class Wheel {
   }
 
   private spawnSparks(id: string, kind: keyof typeof TOOL_HEX): void {
-    const v = this.workers.get(id);
+    const v = this.workers.get(id) ?? this.satellites.get(id);
     if (!v) return;
     v.flash = Math.max(v.flash, 0.35);
     if (this.reduced) return;
     const color = TOOL_HEX[kind];
     const n = kind === 'edit' ? 4 : 5;
-    const out = Math.atan2(v.y - this.cy, v.x - this.cx);
+    const g = this.rings.get(v.ringKey);
+    const out = Math.atan2(v.y - (g?.y ?? this.cy), v.x - (g?.x ?? this.cx));
     for (let i = 0; i < n; i++) {
       const s = this.sparks.find((p) => !p.active);
       if (!s) return;
@@ -880,12 +891,10 @@ export class Wheel {
     ctx.setTransform(this.bs, 0, 0, this.bs, 0, 0);
 
     this.update(dt, timeMs);
+    this.drawConstellation(ctx);
     this.drawBranchArcs(ctx);
     this.drawLinks(ctx);
-    this.drawSatellites(ctx);
-    this.drawNodes(ctx);
     this.drawPerson(ctx);
-    this.drawHub(ctx, timeMs);
     this.placeLabels();
     this.drawPulses(ctx, timeMs);
     this.drawSparks(ctx, dt);
@@ -894,31 +903,39 @@ export class Wheel {
   }
 
   private update(dt: number, t: number): void {
-    const nW = this.workerOrder.length;
-    const nS = this.satelliteOrder.length;
     this.camera.update(dt, this.reduced);
-    this.rotW = this.rotS = this.rotB = this.camera.rot;
+    this.rotC = this.camera.rot;
     if (this.camera.zoomIndex !== this.zoomApplied) {
       this.zoomApplied = this.camera.zoomIndex;
       this.layout();
       this.buildBackground();
     }
-    this.hubAppear = Math.min(1, this.hubAppear + dt * 1.6);
-    this.hubFlash = Math.max(0, this.hubFlash - dt * 1.5);
-    const hubTargetDensity = densityForState(this.hubState);
-    this.hubDensity = this.reduced ? hubTargetDensity : damp(this.hubDensity, hubTargetDensity, 4.5, dt);
-    const settle = (v: NodeView, index: number, count: number, ringR: number): void => {
+    for (const g of this.rings.values()) {
+      g.vis = Math.min(1, g.vis + dt * 1.6);
+      if (this.reduced) {
+        g.x = g.tx;
+        g.y = g.ty;
+        g.r = g.tr;
+      } else {
+        g.x = damp(g.x, g.tx, 4.5, dt);
+        g.y = damp(g.y, g.ty, 4.5, dt);
+        g.r = damp(g.r, g.tr, 4.5, dt);
+      }
+    }
+    const settle = (v: NodeView, index: number, count: number): void => {
       if (v.delay > 0) {
         v.delay -= dt;
         return;
       }
+      const g = this.rings.get(v.ringKey);
+      const ringR = g?.r ?? this.personR;
       if (v.leaving) {
         v.appear = Math.max(0, v.appear - dt * 2.2);
-        v.radius = damp(v.radius, this.hubR * 0.6, 3, dt);
+        v.radius = damp(v.radius, ringR * 0.4, 3, dt);
         if (v.appear <= 0) v.gone = true;
       } else {
         v.appear = Math.min(1, v.appear + dt * 1.5);
-        const target = this.slotAngleFor(v.kind, index, count);
+        const target = this.slotAngleFor(index, count);
         v.angle += angleDelta(v.angle, target) * (1 - Math.exp(-4.2 * dt));
         v.radius = damp(v.radius, ringR, 3.4, dt);
       }
@@ -933,16 +950,11 @@ export class Wheel {
       v.stall = damp(v.stall, v.data.stall ? 1 : 0, 6, dt);
     };
 
-    for (let i = 0; i < nW; i++) settle(this.workerOrder[i]!, i, nW, this.rw);
-    for (let i = 0; i < nS; i++) settle(this.satelliteOrder[i]!, i, nS, this.rs);
-    for (const [id, v] of this.workers) {
-      if (v.leaving) settle(v, 0, 1, this.rw);
-      if (v.gone) this.workers.delete(id);
+    for (const g of this.rings.values()) {
+      for (let i = 0; i < g.members.length; i++) settle(g.members[i]!, i, g.members.length);
     }
-    for (const [id, v] of this.satellites) {
-      if (v.leaving) settle(v, 0, 1, this.rs);
-      if (v.gone) this.satellites.delete(id);
-    }
+    for (const [id, v] of this.workers) if (v.gone) this.workers.delete(id);
+    for (const [id, v] of this.satellites) if (v.gone) this.satellites.delete(id);
 
     const maxChurn = Math.max(1, ...this.branchOrder.map((b) => (b.data.linesAdded ?? 0) + (b.data.linesRemoved ?? 0)));
     const nB = this.branchOrder.length;
@@ -975,20 +987,29 @@ export class Wheel {
     void t;
   }
 
-  private place(v: NodeView, ringRot: number): void {
-    const a = v.angle + ringRot;
-    v.x = this.cx + Math.cos(a) * v.radius;
-    v.y = this.cy + Math.sin(a) * v.radius;
-    const base = v.kind === 'worker' ? this.nodeR : Math.max(5, this.R * 0.026);
-    v.r = base * easeOutBack(clamp(v.appear, 0, 1)) * (v.kind === 'worker' ? 1 : 1);
+  private place(v: NodeView): void {
+    const g = this.rings.get(v.ringKey);
+    const cx = g?.x ?? this.cx;
+    const cy = g?.y ?? this.cy;
+    const a = v.angle + this.rotC;
+    v.x = cx + Math.cos(a) * v.radius;
+    v.y = cy + Math.sin(a) * v.radius;
+    const base = g?.nodeR ?? 14;
+    v.r = base * easeOutBack(clamp(v.appear, 0, 1));
     if (!Number.isFinite(v.r) || v.r < 0) v.r = 0;
     v.alpha = easeOutCubic(clamp(v.appear, 0, 1));
   }
 
+  /** Pinning a run scopes the view: rings holding run members stay bright. */
+  private ringDim(g: RingView): number {
+    if (!this.state?.pinnedRunId) return 1;
+    return g.members.some((m) => m.kind === 'worker' && !m.leaving) ? 1 : 0.22;
+  }
+
   /* -------------------------------------------------------------- drawing */
 
+  /** Churn arcs ride just outside their project ring's orbit. */
   private drawBranchArcs(ctx: CanvasRenderingContext2D): void {
-    const { cx, cy, R } = this;
     const paperBatches = new Map<number, DotBatch>();
     const tickBatches = new Map<string, DotBatch>();
     const batchFor = (alpha: number): DotBatch => {
@@ -1010,12 +1031,35 @@ export class Wheel {
       return batch;
     };
 
+    const perRing = new Map<string, number>();
     for (const b of this.branches.values()) {
-      const a = b.angle + this.rotB;
+      const key = this.branchRingKey(b);
+      const g = key ? this.rings.get(key) : null;
+      if (!g || b.appear <= 0.01) {
+        if (b.appear > 0.01) b.want = 0;
+        continue;
+      }
+      // Branch arc rides the ring: anchored at the mean angle of its agents,
+      // or spread around the ring when no member anchors it.
+      let a: number;
+      const memberAngles = b.data.agentIds
+        .map((id) => this.workers.get(id) ?? this.satellites.get(id))
+        .filter((v): v is NodeView => !!v && !v.leaving)
+        .map((v) => v.angle + this.rotC);
+      if (memberAngles.length > 0) {
+        const mx = memberAngles.reduce((s, t) => s + Math.cos(t), 0);
+        const my = memberAngles.reduce((s, t) => s + Math.sin(t), 0);
+        a = Math.atan2(my, mx);
+      } else {
+        const idx = perRing.get(g.key) ?? 0;
+        perRing.set(g.key, idx + 1);
+        a = -Math.PI / 2 + this.rotC + idx * 1.1;
+      }
+      const R = g.r + 26;
       b.screenAngle = a;
-      b.x = cx + Math.cos(a) * R;
-      b.y = cy + Math.sin(a) * R;
-      if (b.appear <= 0.01) continue;
+      b.x = g.x + Math.cos(a) * R;
+      b.y = g.y + Math.sin(a) * R;
+      const dim = this.ringDim(g) * g.vis;
       const w = b.width * b.appear;
       const known = b.data.linesAdded !== null || b.data.linesRemoved !== null;
       const add = Math.max(0, b.added);
@@ -1025,7 +1069,7 @@ export class Wheel {
       const a0 = a - w / 2;
       const a1 = a + w / 2;
       const split = a0 + (a1 - a0) * fa;
-      batchFor(b.appear * (known ? 0.32 : 0.18)).arc(cx, cy, R, a0, a1, { spacing: 5.2, size: known ? 1.65 : 1.3 });
+      batchFor(b.appear * dim * (known ? 0.32 : 0.18)).arc(g.x, g.y, R, a0, a1, { spacing: 5.2, size: known ? 1.65 : 1.3 });
 
       if (known && total > 0) {
         const tickCount = (n: number, span: number): number => {
@@ -1037,18 +1081,18 @@ export class Wheel {
           const span = to - from;
           if (n <= 0 || span <= 0.012) return;
           const count = tickCount(n, span);
-          const batch = tickFor(color, b.appear * 0.62);
+          const batch = tickFor(color, b.appear * dim * 0.62);
           for (let i = 0; i < count; i++) {
             const k = count === 1 ? 0.5 : i / (count - 1);
             const aa = from + span * (0.14 + 0.72 * k);
-            for (const rr of [R - 2.8, R + 2.8]) batch.dot(cx + Math.cos(aa) * rr, cy + Math.sin(aa) * rr, 1.45);
+            for (const rr of [R - 2.8, R + 2.8]) batch.dot(g.x + Math.cos(aa) * rr, g.y + Math.sin(aa) * rr, 1.45);
           }
         };
         addTicks(add, ADDED_HEX, a0, split);
         addTicks(rem, REMOVED_HEX, split, a1);
       }
 
-      if (b.flash > 0.02) batchFor(b.appear * b.flash * 0.72).arc(cx, cy, R, a0, a1, { spacing: 3.4, size: 2.0 });
+      if (b.flash > 0.02) batchFor(b.appear * dim * b.flash * 0.72).arc(g.x, g.y, R, a0, a1, { spacing: 3.4, size: 2.0 });
     }
 
     ctx.fillStyle = PAPER_HEX;
@@ -1065,10 +1109,11 @@ export class Wheel {
     ctx.globalAlpha = 1;
   }
 
+  /**
+   * Membership spokes: each agent is joined to its ring centre by the same
+   * dotted medium as packet routes — "this agent belongs to this checkout".
+   */
   private drawLinks(ctx: CanvasRenderingContext2D): void {
-    const cx = this.cx;
-    const cy = this.cy;
-    const hubEdge = hubNodeRadius(this.hubR, this.hubAppear) + 3;
     const batches = new Map<string, { batch: DotBatch; alpha: number }>();
     const batchFor = (alpha: number, spacing: number, size: number): DotBatch => {
       const alphaKey = Math.max(1, Math.round(alpha * 50));
@@ -1081,22 +1126,24 @@ export class Wheel {
       return entry.batch;
     };
 
-    for (const v of this.workers.values()) {
-      this.place(v, this.rotW);
-      if (v.alpha <= 0.02) continue;
-      const dx = v.x - cx;
-      const dy = v.y - cy;
-      const d = Math.hypot(dx, dy) || 1;
-      const ux = dx / d;
-      const uy = dy / d;
-      const x0 = cx + ux * hubEdge;
-      const y0 = cy + uy * hubEdge;
-      const x1 = v.x - ux * (v.r + 3);
-      const y1 = v.y - uy * (v.r + 3);
-      const stateAlpha = v.to === 'working' ? 0.66 : v.to === 'waiting' ? 0.38 : v.to === 'failed' ? 0.26 : v.to === 'done' || v.to === 'parked' ? 0.1 : 0.18;
-      const spacing = v.to === 'working' ? 5.2 : 7.2;
-      const size = v.to === 'working' ? 1.75 : 1.35;
-      batchFor(stateAlpha * v.alpha, spacing, size).line(x0, y0, x1, y1, { spacing, size });
+    for (const g of this.rings.values()) {
+      const dim = this.ringDim(g) * g.vis;
+      for (const v of g.members) {
+        if (v.alpha <= 0.02) continue;
+        const dx = v.x - g.x;
+        const dy = v.y - g.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const ux = dx / d;
+        const uy = dy / d;
+        const x0 = g.x + ux * 16;
+        const y0 = g.y + uy * 16;
+        const x1 = v.x - ux * (v.r + 3);
+        const y1 = v.y - uy * (v.r + 3);
+        const stateAlpha = v.to === 'working' ? 0.6 : v.to === 'waiting' ? 0.34 : v.to === 'failed' ? 0.24 : v.to === 'done' || v.to === 'parked' ? 0.09 : 0.16;
+        const spacing = v.to === 'working' ? 5.2 : 7.2;
+        const size = v.to === 'working' ? 1.7 : 1.3;
+        batchFor(stateAlpha * v.alpha * dim, spacing, size).line(x0, y0, x1, y1, { spacing, size });
+      }
     }
 
     ctx.fillStyle = PAPER_HEX;
@@ -1105,125 +1152,127 @@ export class Wheel {
       entry.batch.fill(ctx);
     }
 
-    // The human endpoint is fixed outside the wheel and joined to the hub by the
-    // same dotted medium. Traffic over it is carried by packet clusters, not hue.
-    const dx = this.personX - cx;
-    const dy = this.personY - cy;
-    const d = Math.hypot(dx, dy) || 1;
-    const ux = dx / d;
-    const uy = dy / d;
-    const personLink = new DotBatch(this.bs);
-    personLink.line(cx + ux * hubEdge, cy + uy * hubEdge, this.personX - ux * (this.personR + 3), this.personY - uy * (this.personR + 3), {
-      spacing: 6.5,
-      size: 1.55,
-    });
-    ctx.fillStyle = PAPER_HEX;
-    ctx.globalAlpha = 0.32;
-    personLink.fill(ctx);
+    // The person talks to the coordinator: one dotted link from the centre
+    // node to wherever the coordinator sits on its ring.
+    const coordId = this.state?.coordinator?.id ?? null;
+    const coord = coordId ? this.workers.get(coordId) ?? this.satellites.get(coordId) : undefined;
+    if (coord && coord.alpha > 0.05) {
+      const dx = coord.x - this.cx;
+      const dy = coord.y - this.cy;
+      const d = Math.hypot(dx, dy) || 1;
+      const ux = dx / d;
+      const uy = dy / d;
+      const personLink = new DotBatch(this.bs);
+      personLink.line(this.cx + ux * (this.personR + 3), this.cy + uy * (this.personR + 3), coord.x - ux * (coord.r + 3), coord.y - uy * (coord.r + 3), {
+        spacing: 6.5,
+        size: 1.55,
+      });
+      ctx.globalAlpha = 0.32 * coord.alpha;
+      personLink.fill(ctx);
+    }
     ctx.globalAlpha = 1;
   }
 
-  /** Pinning a run scopes the view: unaffiliated agents dim rather than vanish. */
-  private satelliteDim(): number {
-    return this.state?.pinnedRunId ? 0.42 : 1;
-  }
+  /**
+   * Rings first (orbit + host arcs), then every member with identical node
+   * grammar — no worker/satellite visual caste, only state and membership.
+   */
+  private drawConstellation(ctx: CanvasRenderingContext2D): void {
+    for (const g of this.rings.values()) {
+      if (g.vis <= 0.02) continue;
+      const dim = this.ringDim(g);
+      const focused = this.state?.pinnedRunId !== null && this.state?.pinnedRunId !== undefined && dim === 1;
 
-  private drawSatellites(ctx: CanvasRenderingContext2D): void {
-    const dim = this.satelliteDim();
-
-    // A hairline bracket outside each same-project neighbourhood — the honest
-    // reading of "these agents belong to one checkout", with no fake links.
-    // The project name rides on the arc itself (see placeLabels).
-    const groups = this.satelliteGroups();
-    if (groups.length > 0) {
-      const arcs = new DotBatch(this.bs);
-      const slot = TAU / Math.max(1, this.satelliteOrder.length);
-      const r0 = this.rs + 14;
-      for (const g of groups) {
-        const pad = slot * 0.3;
-        arcs.arc(this.cx, this.cy, r0, g.a0 - pad, g.a1 + pad, { spacing: 4.4, size: 1.4 });
-        for (const a of [g.a0 - pad, g.a1 + pad]) {
-          arcs.line(this.cx + Math.cos(a) * (r0 - 4), this.cy + Math.sin(a) * (r0 - 4), this.cx + Math.cos(a) * (r0 + 4), this.cy + Math.sin(a) * (r0 + 4), {
-            spacing: 3.2,
-            size: 1.4,
-          });
-        }
-      }
+      // The orbit itself: a closed dotted circle — the membership boundary.
+      const orbit = new DotBatch(this.bs);
+      orbit.arc(g.x, g.y, g.r, 0, TAU, { spacing: 5.0, size: 1.35, closed: true });
       ctx.fillStyle = PAPER_HEX;
-      ctx.globalAlpha = 0.3 * dim;
-      arcs.fill(ctx);
-    }
+      ctx.globalAlpha = g.vis * dim * (focused ? 0.3 : 0.15);
+      orbit.fill(ctx);
 
-    // One outer arc per host neighbourhood — the shared wheel's honest answer
-    // to "which machine owns these agents". Hosts nest outside projects: a
-    // machine owns its checkouts, never the reverse. Non-live hosts draw fainter.
-    const hostGroups = (this.state?.hosts?.length ?? 0) > 1 ? this.hostGroups() : [];
-    if (hostGroups.some((g) => g.key !== 'local')) {
-      const slot = TAU / Math.max(1, this.satelliteOrder.length);
-      const r0 = this.rs + 28;
-      for (const g of hostGroups) {
-        const pad = slot * 0.44;
-        const arcs = new DotBatch(this.bs);
-        arcs.arc(this.cx, this.cy, r0, g.a0 - pad, g.a1 + pad, { spacing: 5.2, size: 1.5 });
-        for (const a of [g.a0 - pad, g.a1 + pad]) {
-          arcs.line(this.cx + Math.cos(a) * (r0 - 5), this.cy + Math.sin(a) * (r0 - 5), this.cx + Math.cos(a) * (r0 + 5), this.cy + Math.sin(a) * (r0 + 5), {
-            spacing: 3.4,
-            size: 1.5,
-          });
+      // Host arcs outside the orbit: contiguous same-host runs, drawn fainter
+      // for non-live hosts. Only when the ring actually mixes machines.
+      const hostGroups = this.ringHostGroups(g);
+      if (hostGroups.length > 1) {
+        const slot = TAU / Math.max(1, g.members.length);
+        const r0 = g.r + 10;
+        for (const hg of hostGroups) {
+          const pad = slot * 0.44;
+          const arcs = new DotBatch(this.bs);
+          arcs.arc(g.x, g.y, r0, hg.a0 - pad, hg.a1 + pad, { spacing: 5.2, size: 1.5 });
+          for (const a of [hg.a0 - pad, hg.a1 + pad]) {
+            arcs.line(g.x + Math.cos(a) * (r0 - 5), g.y + Math.sin(a) * (r0 - 5), g.x + Math.cos(a) * (r0 + 5), g.y + Math.sin(a) * (r0 + 5), {
+              spacing: 3.4,
+              size: 1.5,
+            });
+          }
+          ctx.globalAlpha = (hg.state === 'live' ? 0.3 : hg.state === 'stale' ? 0.16 : 0.1) * g.vis * dim;
+          arcs.fill(ctx);
         }
-        ctx.fillStyle = PAPER_HEX;
-        ctx.globalAlpha = (g.state === 'live' ? 0.34 : g.state === 'stale' ? 0.18 : 0.1) * dim;
-        arcs.fill(ctx);
       }
-    }
 
-    for (const v of this.satellites.values()) {
-      this.place(v, this.rotS);
-      if (v.alpha <= 0.02) continue;
-      const hdim = this.hostDim(v.data.hostId);
-      const sprite = this.sprites.halftoneDisc(v.r, v.density * 0.72, PAPER_HEX);
-      const vis = visibilityForState(v.to);
-      ctx.globalAlpha = v.alpha * dim * hdim * Math.min(1, vis * 0.78 + v.flash * 0.22);
-      ctx.drawImage(sprite.canvas, v.x - sprite.w / 2, v.y - sprite.h / 2, sprite.w, sprite.h);
-      this.drawStateMark(ctx, v.x, v.y, v.r, v.to, v.alpha * dim * hdim);
-      if (v.id === this.selectedId) this.strokeSelection(ctx, v.x, v.y, v.r, v.alpha);
+      for (const v of g.members) {
+        this.place(v);
+        if (v.alpha <= 0.02) continue;
+        const hdim = this.hostDim(v.data.hostId);
+        const { x, y, r } = v;
+        const settle = easeOutCubic(v.mix);
+        const residueScale = v.to === 'done' ? lerp(1, 0.82, settle) : v.to === 'failed' ? lerp(1, 0.9, settle) : v.to === 'parked' ? lerp(1, 0.86, settle) : 1;
+        const drawR = r * residueScale;
+        const scanActive = !this.reduced && hdim >= 1 && (v.to === 'working' || v.to === 'waiting') && drawR > 5;
+        const scanPhase = scanActive ? ((((this.time / 1000) / (v.to === 'working' ? 2.35 : 3.8)) + v.phase / TAU) % 1 + 1) % 1 : undefined;
+        const disc = this.sprites.halftoneDisc(drawR, v.density * (0.55 + 0.45 * hdim), PAPER_HEX);
+        const vis = visibilityForState(v.to);
+        ctx.globalAlpha = v.alpha * dim * hdim * Math.min(1, vis + v.flash * 0.32);
+        ctx.drawImage(disc.canvas, x - disc.w / 2, y - disc.h / 2, disc.w, disc.h);
+        if (scanActive && scanPhase !== undefined) {
+          const scan = this.sprites.scanlineDisc(drawR, scanPhase, v.to === 'waiting');
+          ctx.globalAlpha = v.alpha * dim * (v.to === 'working' ? 0.3 : 0.18);
+          ctx.drawImage(scan.canvas, x - scan.w / 2, y - scan.h / 2, scan.w, scan.h);
+        }
+
+        if (drawR >= 9) {
+          if (v.monoEpoch !== this.epoch || !v.mono) {
+            v.mono = this.sprites.text(monogram(v.data), { font: ui(650, Math.round(Math.max(9, drawR * 0.78))), color: PAPER_HEX, plate: true, plateColor: '#0e0f10', align: 'center' });
+            v.monoEpoch = this.epoch;
+          }
+          const m = v.mono;
+          ctx.globalAlpha = v.alpha * dim * hdim * Math.min(1, (v.to === 'done' || v.to === 'idle' || v.to === 'unknown' || v.to === 'parked' ? 0.58 : 0.92) + v.flash * 0.3);
+          ctx.drawImage(m.canvas, x - m.w / 2, y - m.h / 2, m.w, m.h);
+        }
+        this.drawStateMark(ctx, x, y, r, v.to, v.mix * v.alpha * dim * hdim);
+        if (v.mix < 1) this.drawStateMark(ctx, x, y, r, v.from, (1 - v.mix) * v.alpha * dim * hdim);
+        if (v.id === this.selectedId) this.strokeSelection(ctx, x, y, r, v.alpha);
+      }
+
+      this.drawRingLabel(ctx, g, dim);
     }
     ctx.globalAlpha = 1;
   }
 
-  private drawNodes(ctx: CanvasRenderingContext2D): void {
-    const sec = this.time / 1000;
-    for (const v of this.workers.values()) {
-      if (v.alpha <= 0.02) continue;
-      const hdim = this.hostDim(v.data.hostId);
-      const { x, y, r } = v;
-      const settle = easeOutCubic(v.mix);
-      const residueScale = v.to === 'done' ? lerp(1, 0.82, settle) : v.to === 'failed' ? lerp(1, 0.9, settle) : v.to === 'parked' ? lerp(1, 0.86, settle) : 1;
-      const drawR = r * residueScale;
-      const scanActive = !this.reduced && hdim >= 1 && (v.to === 'working' || v.to === 'waiting') && drawR > 5;
-      const scanPhase = scanActive ? ((((this.time / 1000) / (v.to === 'working' ? 2.35 : 3.8)) + v.phase / TAU) % 1 + 1) % 1 : undefined;
-      const disc = this.sprites.halftoneDisc(drawR, v.density * (0.55 + 0.45 * hdim), PAPER_HEX);
-      const vis = visibilityForState(v.to);
-      ctx.globalAlpha = v.alpha * hdim * Math.min(1, vis + v.flash * 0.32);
-      ctx.drawImage(disc.canvas, x - disc.w / 2, y - disc.h / 2, disc.w, disc.h);
-      if (scanActive && scanPhase !== undefined) {
-        const scan = this.sprites.scanlineDisc(drawR, scanPhase, v.to === 'waiting');
-        ctx.globalAlpha = v.alpha * (v.to === 'working' ? 0.3 : 0.18);
-        ctx.drawImage(scan.canvas, x - scan.w / 2, y - scan.h / 2, scan.w, scan.h);
-      }
-
-      if (v.monoEpoch !== this.epoch || !v.mono) {
-        v.mono = this.sprites.text(monogram(v.data), { font: ui(650, Math.round(Math.max(9, drawR * 0.78))), color: PAPER_HEX, plate: true, plateColor: '#0e0f10', align: 'center' });
-        v.monoEpoch = this.epoch;
-      }
-      const m = v.mono;
-      ctx.globalAlpha = v.alpha * hdim * Math.min(1, (v.to === 'done' || v.to === 'idle' || v.to === 'unknown' || v.to === 'parked' ? 0.58 : 0.92) + v.flash * 0.3);
-      ctx.drawImage(m.canvas, x - m.w / 2, y - m.h / 2, m.w, m.h);
-      this.drawStateMark(ctx, x, y, r, v.to, v.mix * v.alpha * hdim);
-      if (v.mix < 1) this.drawStateMark(ctx, x, y, r, v.from, (1 - v.mix) * v.alpha * hdim);
-      if (v.id === this.selectedId) this.strokeSelection(ctx, x, y, r, v.alpha);
+  /** Project name × member count rides at the ring's empty centre. */
+  private drawRingLabel(ctx: CanvasRenderingContext2D, g: RingView, dim: number): void {
+    const liveCount = g.members.filter((m) => !m.leaving).length;
+    if (g.epoch !== this.epoch || g.liveCount !== liveCount) {
+      g.nameSprite = this.sprites.text(truncate(g.label, 20), { font: ui(600, 11), color: LABEL_DIM, plate: true, plateColor: PLATE, align: 'center', maxWidth: 120 });
+      g.countSprite = this.sprites.text(`\u00d7${liveCount}`, { font: mono(500, 9), color: FAINT_HEX, plate: true, plateColor: PLATE, align: 'center' });
+      g.liveCount = liveCount;
+      g.epoch = this.epoch;
     }
-    ctx.globalAlpha = 1;
+    const alpha = g.vis * dim * 0.92;
+    const name = g.nameSprite;
+    const count = g.countSprite;
+    const totalH = (name?.h ?? 0) + (count ? count.h + 1 : 0);
+    let y = g.y - totalH / 2;
+    if (name) {
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(name.canvas, g.x - name.w / 2, y, name.w, name.h);
+      y += name.h + 1;
+    }
+    if (count) {
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.drawImage(count.canvas, g.x - count.w / 2, y, count.w, count.h);
+    }
   }
 
   private drawStateMark(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, state: AgentState, alpha: number): void {
@@ -1258,134 +1307,22 @@ export class Wheel {
   private drawPerson(ctx: CanvasRenderingContext2D): void {
     const disc = this.sprites.halftonePerson(this.personR, PAPER_HEX);
     ctx.globalAlpha = 0.92;
-    ctx.drawImage(disc.canvas, this.personX - disc.w / 2, this.personY - disc.h / 2, disc.w, disc.h);
+    ctx.drawImage(disc.canvas, this.cx - disc.w / 2, this.cy - disc.h / 2, disc.w, disc.h);
     if (this.personLabelEpoch !== this.epoch || !this.personLabel) {
       this.personLabel = this.sprites.text('you', { font: ui(550, 11), color: DIM_HEX, align: 'center' });
       this.personLabelEpoch = this.epoch;
     }
     const label = this.personLabel;
     ctx.globalAlpha = 0.78;
-    ctx.drawImage(label.canvas, this.personX - label.w / 2, this.personY + this.personR + 7, label.w, label.h);
+    ctx.drawImage(label.canvas, this.cx - label.w / 2, this.cy + this.personR + 7, label.w, label.h);
     ctx.globalAlpha = 1;
-  }
-
-  private drawHub(ctx: CanvasRenderingContext2D, t: number): void {
-    const { cx, cy, hubR } = this;
-    const coord = this.state?.coordinator ?? null;
-    const model = orchestratorHubModel(this.state?.run ?? null, coord);
-    const appear = easeOutCubic(this.hubAppear);
-    const sec = t / 1000;
-    const R = hubNodeRadius(hubR, this.hubAppear);
-
-    // The hub is not a decorative recess with a brand mark inside it: the whole
-    // disc is the orchestrator node, constructed from the same density-as-data
-    // halftone language as every ring node, scaled up for its exchange role.
-    const disc = this.sprites.halftoneDisc(R, this.hubDensity, PAPER_HEX);
-    const baseVisibility = model.identified ? model.visibility * 0.9 : model.visibility;
-    ctx.globalAlpha = appear * Math.min(1, baseVisibility + this.hubFlash * 0.28);
-    ctx.drawImage(disc.canvas, cx - disc.w / 2, cy - disc.h / 2, disc.w, disc.h);
-
-    const scanActive = model.identified && !this.reduced && (model.state === 'working' || model.state === 'waiting') && R > 5;
-    if (scanActive) {
-      const scanPhase = (((sec / (model.state === 'working' ? 2.9 : 4.4)) % 1) + 1) % 1;
-      const scan = this.sprites.scanlineDisc(R, scanPhase, model.state === 'waiting');
-      ctx.globalAlpha = appear * (model.state === 'working' ? 0.24 : 0.15);
-      ctx.drawImage(scan.canvas, cx - scan.w / 2, cy - scan.h / 2, scan.w, scan.h);
-    }
-
-    if (this.hubFlash > 0.02) {
-      const flash = new DotBatch(this.bs);
-      flash.arc(cx, cy, R + 2, 0, TAU, { spacing: 3.5, size: 2.1, closed: true });
-      ctx.fillStyle = PAPER_HEX;
-      ctx.globalAlpha = appear * this.hubFlash * 0.76;
-      flash.fill(ctx);
-    }
-    if (coord && coord.id === this.selectedId) {
-      this.strokeSelection(ctx, cx, cy, R, appear);
-    }
-
-    this.drawStateMark(ctx, cx, cy, R, model.state, appear * (model.identified ? 1 : 0.72));
-    this.drawHubText(ctx, R, model, appear);
-    ctx.globalAlpha = 1;
-  }
-
-  private drawHubText(ctx: CanvasRenderingContext2D, R: number, model: ReturnType<typeof orchestratorHubModel>, appear: number): void {
-    const hl = this.hubLabel;
-    if (hl.epoch !== this.epoch) {
-      // Type is set against the node, not the viewport: the stack lives inside
-      // the disc's clear interior and the run id is the first thing dropped.
-      const textW = R * 1.3;
-      const objectiveFs = clamp(Math.round(R * 0.1), 8, 12);
-      const modelFs = clamp(Math.round(R * 0.09), 8, 11);
-      const monoFs = clamp(Math.round(R * 0.4), 18, 34);
-      const runFs = Math.max(8, Math.round(objectiveFs * 0.75));
-      const objLines = R >= 92 ? 2 : 1;
-      const run = this.state?.run ?? null;
-      const coord = this.state?.coordinator ?? null;
-      hl.d = null;
-      if (!model.identified) {
-        hl.a = this.sprites.text(model.absentTitle ?? 'Orchestrator not identified', { font: ui(550, objectiveFs + 1), color: DIM_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: textW, maxLines: 3 });
-        hl.b = null;
-        hl.c = run ? this.sprites.text(run.id, { font: mono(500, runFs), color: FAINT_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: textW }) : null;
-      } else if (coord) {
-        hl.d = model.monogram ? this.sprites.text(model.monogram, { font: ui(700, monoFs), color: PAPER_HEX, plate: true, plateColor: '#0e0f10', align: 'center' }) : null;
-        hl.b = this.sprites.text(modelLabel(coord), { font: ui(550, modelFs), color: DIM_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: textW });
-        const objective = run?.objective ?? taskLabel(coord);
-        hl.a = objective ? this.sprites.text(objective, { font: ui(550, objectiveFs), color: PAPER_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: textW, maxLines: objLines }) : null;
-        hl.c = run ? this.sprites.text(run.id, { font: mono(500, runFs), color: FAINT_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: textW }) : null;
-      }
-      hl.epoch = this.epoch;
-    }
-
-    const { cx, cy } = this;
-    const bottom = cy + R * 0.78;
-    ctx.globalAlpha = appear;
-    if (!model.identified) {
-      const showC = hl.c && (hl.a ? hl.a.h + 2 + hl.c.h : hl.c.h) <= R * 1.1;
-      const total = (hl.a?.h ?? 0) + (showC ? hl.c!.h + 2 : 0);
-      let y = cy - total / 2 + R * 0.02;
-      if (hl.a) {
-        ctx.drawImage(hl.a.canvas, cx - hl.a.w / 2, y, hl.a.w, hl.a.h);
-        y += hl.a.h + 2;
-      }
-      if (showC) ctx.drawImage(hl.c!.canvas, cx - hl.c!.w / 2, y, hl.c!.w, hl.c!.h);
-      return;
-    }
-
-    if (hl.d) {
-      const monoY = cy - R * 0.3 - hl.d.h / 2;
-      ctx.drawImage(hl.d.canvas, cx - hl.d.w / 2, monoY, hl.d.w, hl.d.h);
-    }
-
-    // Identity owns the upper centre; the run objective and id are deliberately
-    // smaller and lower, context subordinated to the orchestrator node itself.
-    // The stack is sequential and bounded — a line is only drawn while it still
-    // lands inside the disc, so nothing ever overlaps or rides the rim.
-    let y = cy + R * 0.04;
-    if (hl.b && y + hl.b.h <= bottom) {
-      ctx.drawImage(hl.b.canvas, cx - hl.b.w / 2, y, hl.b.w, hl.b.h);
-      y += hl.b.h + 2;
-    }
-    if (hl.a && y + hl.a.h <= bottom) {
-      ctx.drawImage(hl.a.canvas, cx - hl.a.w / 2, y, hl.a.w, hl.a.h);
-      y += hl.a.h + 2;
-    }
-    if (hl.c && y + hl.c.h <= bottom) {
-      ctx.drawImage(hl.c!.canvas, cx - hl.c!.w / 2, y, hl.c!.w, hl.c!.h);
-    }
   }
 
   private nodePoint(id: string, out: { x: number; y: number }): number {
     if (id === PERSON_NODE_ID) {
-      out.x = this.personX;
-      out.y = this.personY;
-      return this.personR + 3;
-    }
-    const c = this.state?.coordinator;
-    if (c && id === c.id) {
       out.x = this.cx;
       out.y = this.cy;
-      return hubNodeRadius(this.hubR, this.hubAppear) + 3;
+      return this.personR + 3;
     }
     const w = this.workers.get(id) ?? this.satellites.get(id);
     if (w) {
@@ -1501,9 +1438,8 @@ export class Wheel {
         if (!p.burst) {
           p.burst = true;
           if (!p.toBranch) {
-            const tv = this.workers.get(p.toId);
+            const tv = this.workers.get(p.toId) ?? this.satellites.get(p.toId);
             if (tv) tv.flash = Math.max(tv.flash, 0.9);
-            else if (this.state?.coordinator?.id === p.toId || this.state?.coordinator?.id === p.fromId) this.hubFlash = Math.max(this.hubFlash, 0.8);
           }
         }
       }
@@ -1620,18 +1556,10 @@ export class Wheel {
     if (v.label.epoch === this.epoch) return;
     const fsM = clamp(Math.round(this.R * 0.047), 11, 17);
     const fsT = Math.max(10, Math.round(fsM * 0.86));
-    const spacing = (TAU * this.rw) / Math.max(1, this.workerOrder.length);
+    const g = this.rings.get(v.ringKey);
+    const spacing = g ? (TAU * g.tr) / Math.max(1, g.members.length) : 120;
     const lw = clamp(spacing * 1.3, 100, 150);
-    if (v.kind === 'agent') {
-      const name = truncate(modelLabel(v.data), 20);
-      const project = v.data.project ?? v.data.repo;
-      const hostTag = this.hostKeyFor(v.data.hostId) !== 'local' ? this.hostNameFor(this.hostKeyFor(v.data.hostId), v.data.host) : null;
-      v.label.a = this.sprites.text(name, { font: ui(500, Math.max(8, fsT - 2)), color: LABEL_DIM, plate: true, plateColor: PLATE, align: 'center', maxWidth: 110 });
-      v.label.b = project || hostTag
-        ? this.sprites.text(truncate(hostTag ? `${project ?? 'agent'} — ${hostTag}` : project!, 24), { font: mono(500, Math.max(8, fsT - 3)), color: FAINT_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: 110 })
-        : null;
-      v.label.c = null;
-    } else if (v.data.stall) {
+    if (v.data.stall) {
       v.label.a = this.sprites.text(`Stall: ${modelLabel(v.data)}`, { font: ui(700, fsM), color: STALL_HEX, plate: true, plateColor: PLATE_STALL, plateBorder: 'rgba(255,92,31,0.5)', align: 'center', maxWidth: 190 });
       v.label.b = this.sprites.text(v.data.stall.detail, { font: ui(500, Math.max(9, fsT - 1)), color: PAPER_HEX, plate: true, plateColor: PLATE_STALL, plateBorder: 'rgba(255,92,31,0.36)', align: 'center', maxWidth: 190, maxLines: 2 });
       v.label.c = null;
@@ -1662,9 +1590,15 @@ export class Wheel {
     this.rectCount = 0;
     for (const v of this.workers.values()) if (v.alpha > 0.05) this.pushRect(v.x - v.r - 2, v.y - v.r - 2, v.x + v.r + 2, v.y + v.r + 2);
     for (const v of this.satellites.values()) if (v.alpha > 0.05) this.pushRect(v.x - v.r - 2, v.y - v.r - 2, v.x + v.r + 2, v.y + v.r + 2);
-    const { cx, cy, hubR } = this;
-    this.pushRect(cx - hubR - 12, cy - hubR - 12, cx + hubR + 12, cy + hubR + 12);
-    this.pushRect(this.personX - 24, this.personY - 16, this.personX + 24, this.personY + 30);
+    const { cx, cy } = this;
+    this.pushRect(cx - this.personR - 24, cy - this.personR - 16, cx + this.personR + 24, cy + this.personR + 30);
+    // Ring-centre labels are owned territory: node labels route around them.
+    for (const g of this.rings.values()) {
+      if (g.vis <= 0.02) continue;
+      const w = Math.max(g.nameSprite?.w ?? 0, g.countSprite?.w ?? 0);
+      const h = (g.nameSprite?.h ?? 0) + (g.countSprite ? g.countSprite.h + 1 : 0);
+      this.pushRect(g.x - w / 2 - 4, g.y - h / 2 - 4, g.x + w / 2 + 4, g.y + h / 2 + 4);
+    }
     if (this.insetL > 0) this.pushRect(-10, -10, this.insetL, this.cssH + 10);
     if (this.insetR > 0) this.pushRect(this.cssW - this.insetR, -10, this.cssW + 10, this.cssH + 10);
 
@@ -1682,19 +1616,14 @@ export class Wheel {
         const b = v.label.b;
         const w = Math.max(a.w, b?.w ?? 0);
         const h = a.h + (b ? b.h - 2 : 0);
-        const radial = Math.atan2(v.y - cy, v.x - cx);
-        const stalled = v.kind === 'worker' && v.data.stall;
-        // A label lives on a ray through its node's centre, so ownership reads
-        // at a glance. Workers label outboard; satellites label on the hub
-        // side so the rim band stays free for the group arcs outboard of them.
-        const gap = v.r + (stalled ? 12 : v.kind === 'worker' ? 6 : 4);
-        // Collision fallback: fan out along the ring, still on a ray. The
-        // dotted leader (drawLabels) keeps even a fanned label owned.
-        // Satellites prefer the hub side so the rim band stays free for the
-        // group arcs; when worker labels already fill that band they fall
-        // back to an outboard ray.
+        // A label lives on a ray through its ring's centre, so ownership reads
+        // at a glance; outboard first, then the ring-interior side.
+        const g = this.rings.get(v.ringKey);
+        const radial = Math.atan2(v.y - (g?.y ?? cy), v.x - (g?.x ?? cx));
+        const stalled = v.data.stall !== null;
+        const gap = v.r + (stalled ? 12 : 6);
         const candidates = [0, -0.16, 0.16, -0.33, 0.33, -0.52, 0.52];
-        const bases = v.kind === 'agent' ? [radial + Math.PI, radial] : [radial];
+        const bases = [radial, radial + Math.PI];
         let px = 0;
         let py = 0;
         let free = false;
@@ -1722,7 +1651,12 @@ export class Wheel {
         v.ly = py;
       } else if (item.branch) {
         const br = item.branch;
-        if (br.appear < 0.5) continue;
+        const bKey = this.branchRingKey(br);
+        const bRing = bKey ? this.rings.get(bKey) : null;
+        if (br.appear < 0.5 || !bRing) {
+          br.want = 0;
+          continue;
+        }
         this.ensureBranchLabel(br);
         const a = br.label.a;
         if (!a) continue;
@@ -1733,9 +1667,9 @@ export class Wheel {
         const ang = br.screenAngle;
         const c = Math.cos(ang);
         const s = Math.sin(ang);
-        const lr = this.R + 15;
-        const px = cx + c * lr;
-        const py = cy + s * lr;
+        const lr = 15;
+        const px = br.x + c * lr;
+        const py = br.y + s * lr;
         let x0: number;
         let y0: number;
         if (Math.abs(c) > 0.3) {
@@ -1752,109 +1686,6 @@ export class Wheel {
         if (ok) this.pushRect(x0, y0, x0 + w, y0 + h);
         bv.lx = x0;
         bv.ly = y0;
-      }
-    }
-
-    const seen = new Set<string>();
-
-    // Host names sit outside their neighbourhood arc — the coarsest grouping,
-    // placed before project labels so machine identity survives a busy wheel.
-    const slot = TAU / Math.max(1, this.satelliteOrder.length);
-    if ((this.state?.hosts?.length ?? 0) > 1 && this.hostGroups().some((g) => g.key !== 'local')) {
-      this.hostGroups().forEach((g, index) => {
-        const viewKey = `host:${g.key}@${index}`;
-        seen.add(viewKey);
-        let gl = this.groupLabels.get(viewKey);
-        if (!gl) {
-          gl = { key: viewKey, sprite: null, epoch: 0, vis: 0, want: 0, lx: 0, ly: 0 };
-          this.groupLabels.set(viewKey, gl);
-        }
-        if (gl.epoch !== this.epoch) {
-          const suffix = g.state === 'stale' ? ' — stale' : g.state === 'unreachable' ? ' — unreachable' : '';
-          gl.sprite = this.sprites.text(truncate(`${g.label}${suffix}`, 26), {
-            font: mono(600, 9.5),
-            color: DIM_HEX,
-            plate: true,
-            plateColor: PLATE,
-            align: 'center',
-          });
-          gl.epoch = this.epoch;
-        }
-        const a = gl.sprite;
-        if (!a) {
-          gl.want = 0;
-          return;
-        }
-        // The host name rides on its neighbourhood arc; slide along the arc
-        // until the plate clears other labels.
-        const mid = (g.a0 + g.a1) / 2;
-        const half = Math.max(0.08, (g.a1 - g.a0) / 2 + slot * 0.4);
-        const lr = this.rs + 28;
-        gl.want = 0;
-        for (const k of [0, 0.55, -0.55, 0.9, -0.9]) {
-          const ang = mid + k * half;
-          const x0 = cx + Math.cos(ang) * lr - a.w / 2;
-          const y0 = cy + Math.sin(ang) * lr - a.h / 2;
-          const inside = x0 > 2 && x0 + a.w < this.cssW - 2 && y0 > 2 && y0 + a.h < this.cssH - 2;
-          if (inside && !this.hits(x0, y0, x0 + a.w, y0 + a.h)) {
-            gl.want = 1;
-            this.pushRect(x0, y0, x0 + a.w, y0 + a.h);
-            gl.lx = x0;
-            gl.ly = y0;
-            break;
-          }
-        }
-      });
-    }
-
-    // Project names ride on their neighbourhood arcs. They yield to node
-    // labels: a busy wheel keeps agent names and drops these.
-    this.satelliteGroups().forEach((g, index) => {
-      const viewKey = `${g.key}@${index}`;
-      seen.add(viewKey);
-      let gl = this.groupLabels.get(viewKey);
-      if (!gl) {
-        gl = { key: viewKey, sprite: null, epoch: 0, vis: 0, want: 0, lx: 0, ly: 0 };
-        this.groupLabels.set(viewKey, gl);
-      }
-      if (gl.epoch !== this.epoch) {
-        gl.sprite = this.sprites.text(truncate(g.label, 22), {
-          font: mono(500, 9),
-          color: FAINT_HEX,
-          plate: true,
-          plateColor: PLATE,
-          align: 'center',
-        });
-        gl.epoch = this.epoch;
-      }
-      const a = gl.sprite;
-      if (!a) {
-        gl.want = 0;
-        return;
-      }
-      // The project name rides on its own arc; slide along the arc until the
-      // plate clears node and sibling labels.
-      const mid = (g.a0 + g.a1) / 2;
-      const half = Math.max(0.08, (g.a1 - g.a0) / 2 + slot * 0.3);
-      const lr = this.rs + 14;
-      gl.want = 0;
-      for (const k of [0, 0.55, -0.55, 0.9, -0.9]) {
-        const ang = mid + k * half;
-        const x0 = cx + Math.cos(ang) * lr - a.w / 2;
-        const y0 = cy + Math.sin(ang) * lr - a.h / 2;
-        const inside = x0 > 2 && x0 + a.w < this.cssW - 2 && y0 > 2 && y0 + a.h < this.cssH - 2;
-        if (inside && !this.hits(x0, y0, x0 + a.w, y0 + a.h)) {
-          gl.want = 1;
-          this.pushRect(x0, y0, x0 + a.w, y0 + a.h);
-          gl.lx = x0;
-          gl.ly = y0;
-          break;
-        }
-      }
-    });
-    for (const [viewKey, gl] of this.groupLabels) {
-      if (!seen.has(viewKey)) {
-        gl.want = 0;
       }
     }
   }
@@ -1878,6 +1709,7 @@ export class Wheel {
       const ldx = v.x - lxC;
       const ldy = v.y - lyC;
       const ld = Math.hypot(ldx, ldy);
+      const rdim = this.rings.get(v.ringKey) ? this.ringDim(this.rings.get(v.ringKey)!) : 1;
       if (ld > v.r + 3) {
         const ux = ldx / ld;
         const uy = ldy / ld;
@@ -1885,23 +1717,12 @@ export class Wheel {
         const leader = new DotBatch(this.bs);
         leader.line(v.x - ux * (v.r + 1.5), v.y - uy * (v.r + 1.5), lxC + ux * edge, lyC + uy * edge, { spacing: 4.6, size: 1.3 });
         ctx.fillStyle = PAPER_HEX;
-        ctx.globalAlpha = v.labelVis * v.alpha * this.hostDim(v.data.hostId) * (v.kind === 'agent' ? 0.5 * this.satelliteDim() : 0.44);
+        ctx.globalAlpha = v.labelVis * v.alpha * this.hostDim(v.data.hostId) * 0.44 * rdim;
         leader.fill(ctx);
       }
-      ctx.globalAlpha = v.labelVis * v.alpha * this.hostDim(v.data.hostId) * (v.kind === 'agent' ? 0.8 * this.satelliteDim() : 1);
+      ctx.globalAlpha = v.labelVis * v.alpha * this.hostDim(v.data.hostId) * rdim;
       ctx.drawImage(a.canvas, v.lx + (w - a.w) / 2, v.ly, a.w, a.h);
       if (b) ctx.drawImage(b.canvas, v.lx + (w - b.w) / 2, v.ly + a.h - 2, b.w, b.h);
-    }
-    for (const [viewKey, gl] of this.groupLabels) {
-      gl.vis = damp(gl.vis, gl.want, gl.want ? 6 : 10, dt);
-      if (gl.vis < 0.02) {
-        if (gl.want === 0) this.groupLabels.delete(viewKey);
-        continue;
-      }
-      const a = gl.sprite;
-      if (!a) continue;
-      ctx.globalAlpha = gl.vis * 0.8 * this.satelliteDim();
-      ctx.drawImage(a.canvas, gl.lx, gl.ly, a.w, a.h);
     }
     for (const br of this.branches.values()) {
       const want = br.want === 1 && !br.leaving ? 1 : 0;

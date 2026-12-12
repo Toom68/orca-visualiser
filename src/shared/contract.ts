@@ -505,7 +505,9 @@ export interface MachineStatus {
 export type LifecycleRequest =
   | { op: 'park'; terminal: string }
   | { op: 'resume'; worktreePath: string; sessionId: string }
-  | { op: 'notifyParked'; runId: string; agent: string; dispatchId?: string };
+  | { op: 'notifyParked'; runId: string; agent: string; dispatchId?: string }
+  /** Ask the Orca window that owns `terminal` to show its tab. `environment` is the paired server id/name ('local' for this machine). */
+  | { op: 'focus'; terminal: string; environment?: string };
 
 export interface LifecycleResult {
   ok: boolean;

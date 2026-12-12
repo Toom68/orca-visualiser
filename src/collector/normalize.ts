@@ -1387,9 +1387,13 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
   }
   ramSeries = ramSeries.slice(-360);
 
+  // Messages per minute is a rate over the window we've actually observed —
+  // the last 60 s, or the whole session so far when younger than a minute.
+  // Null only when the window is too thin to carry a rate honestly (<10 s).
   const observationStartedAtMs = options.observationStartedAtMs ?? null;
-  const messagesPerMinute = observationStartedAtMs !== null && nowMs - observationStartedAtMs >= 60_000
-    ? messages.filter((message) => message.atMs !== null && message.atMs >= observationStartedAtMs).length / ((nowMs - observationStartedAtMs) / 60_000)
+  const mpmWindowMs = Math.min(60_000, observationStartedAtMs !== null ? Math.max(0, nowMs - observationStartedAtMs) : 60_000);
+  const messagesPerMinute = mpmWindowMs >= 10_000
+    ? messages.filter((message) => message.atMs !== null && message.atMs >= nowMs - mpmWindowMs).length / (mpmWindowMs / 60_000)
     : null;
 
   const openTasks = tasks.filter((task) => !isCompletedStatus(task.status) && !isFailedStatus(task.status)).length;

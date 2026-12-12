@@ -3,7 +3,7 @@ use std::path::{Component, Path};
 use serde::{Deserialize, Serialize};
 
 use super::exe::Executable;
-use super::source::{run_executable, valid_dispatch_id, valid_run_id, valid_terminal_id};
+use super::source::{run_executable, valid_dispatch_id, valid_environment_selector, valid_run_id, valid_terminal_id};
 
 /**
  * The instrument's write path: a fixed allowlist of agent-lifecycle
@@ -38,6 +38,11 @@ pub enum LifecycleRequest {
         run_id: String,
         agent: String,
         dispatch_id: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Focus {
+        terminal: String,
+        environment: Option<String>,
     },
 }
 
@@ -144,6 +149,31 @@ pub fn lifecycle_argv(req: &LifecycleRequest) -> Result<Vec<String>, String> {
                 argv.push("--dispatch-id".to_string());
                 argv.push(dispatch.clone());
             }
+            argv.push("--json".to_string());
+            Ok(argv)
+        }
+        LifecycleRequest::Focus {
+            terminal,
+            environment,
+        } => {
+            if !valid_terminal_id(terminal) {
+                return Err("invalid terminal handle".to_string());
+            }
+            let env = environment.as_deref().unwrap_or("local");
+            if !valid_environment_selector(env) {
+                return Err("invalid environment selector".to_string());
+            }
+            // Unlike park/notify, focus is environment-scoped: a remote agent's
+            // terminal belongs to the paired Orca that issued it.
+            let mut argv = vec![
+                "orca".to_string(),
+                "terminal".to_string(),
+                "switch".to_string(),
+            ];
+            argv.push("--environment".to_string());
+            argv.push(env.to_string());
+            argv.push("--terminal".to_string());
+            argv.push(terminal.clone());
             argv.push("--json".to_string());
             Ok(argv)
         }
@@ -296,6 +326,44 @@ mod tests {
             };
             assert!(argv(req).is_err(), "expected rejection");
         }
+    }
+
+    #[test]
+    fn focus_builds_environment_scoped_switch() {
+        let out = argv(LifecycleRequest::Focus {
+            terminal: "term_abc-123".to_string(),
+            environment: Some("env-downstairs".to_string()),
+        })
+        .expect("valid focus");
+        assert_eq!(
+            out,
+            vec![
+                "orca",
+                "terminal",
+                "switch",
+                "--environment",
+                "env-downstairs",
+                "--terminal",
+                "term_abc-123",
+                "--json"
+            ]
+        );
+        let local = argv(LifecycleRequest::Focus {
+            terminal: "term_abc-123".to_string(),
+            environment: None,
+        })
+        .expect("valid default focus");
+        assert!(local.contains(&"local".to_string()));
+        assert!(argv(LifecycleRequest::Focus {
+            terminal: "not-a-handle".to_string(),
+            environment: None,
+        })
+        .is_err());
+        assert!(argv(LifecycleRequest::Focus {
+            terminal: "term_abc-123".to_string(),
+            environment: Some("bad\nenv".to_string()),
+        })
+        .is_err());
     }
 
     #[test]
