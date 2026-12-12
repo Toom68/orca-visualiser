@@ -170,15 +170,22 @@ export class LifecycleLedger {
 
     let running = 0;
     let total = 0;
+    let runningInRun = 0;
+    let totalInRun = 0;
     for (const a of agents) {
       if (a.role === 'coordinator') continue;
       total++;
-      if (a.state === 'working' || a.state === 'waiting' || a.state === 'idle') running++;
+      const live = a.state === 'working' || a.state === 'waiting' || a.state === 'idle';
+      if (live) running++;
+      if (a.role === 'worker') {
+        totalInRun++;
+        if (live) runningInRun++;
+      }
     }
     return {
       ...state,
       agents,
-      stats: { ...state.stats, agentsRunning: running, agentsTotal: total },
+      stats: { ...state.stats, agentsRunning: running, agentsTotal: total, agentsRunningInRun: runningInRun, agentsTotalInRun: totalInRun },
     };
   }
 

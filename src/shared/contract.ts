@@ -44,6 +44,8 @@ export interface AgentNode {
   liveness: string | null;
   host: string;
   repo: string | null;
+  /** Project checkout name used to cluster unaffiliated agents (repo name or checkout dir). */
+  project: string | null;
   workspace: string | null;
   worktreeId: string | null;
   worktreePath: string | null;
@@ -142,6 +144,10 @@ export interface SpendEstimate {
 }
 
 export interface Stats {
+  /** Live agents of the focused run (worker-role nodes). */
+  agentsRunningInRun: number;
+  agentsTotalInRun: number;
+  /** Live agents across the whole machine (worker + satellite roles). */
   agentsRunning: number;
   agentsTotal: number;
   openTasks: number;
@@ -197,6 +203,8 @@ export interface VizState {
   generatedAtMs: number;
   run: RunInfo | null;
   runs: RunInfo[];
+  /** Run the operator explicitly pinned in the picker; null means the auto view (machine-wide truth). */
+  pinnedRunId: string | null;
   coordinator: AgentNode | null;
   agents: AgentNode[];
   branches: BranchNode[];

@@ -451,6 +451,7 @@ interface TerminalIndex {
   local: OrcaTerminal[];
   remote: OrcaTerminal[];
   byHandle: Map<string, OrcaTerminal>;
+  byPaneKey: Map<string, OrcaTerminal>;
   remoteByEnv: Map<string, OrcaTerminal[]>;
 }
 
@@ -469,6 +470,11 @@ function buildTerminalIndex(raw: NormalizeRaw): TerminalIndex {
     local,
     remote,
     byHandle: new Map([...remote, ...local].map((terminal) => [terminal.handle, terminal])),
+    byPaneKey: new Map(
+      [...remote, ...local]
+        .filter((terminal) => terminal.paneKey !== null)
+        .map((terminal) => [terminal.paneKey!, terminal]),
+    ),
     remoteByEnv,
   };
 }
@@ -547,6 +553,51 @@ function resolveWorkerTerminal(
   return { terminal: null, env };
 }
 
+/**
+ * Names that contain projects rather than name one (`…/workspaces/<project>/<worktree>`,
+ * `…/projects/<project>`). When a checkout's parent is one of these, the
+ * checkout's own basename is the project name.
+ */
+const CONTAINER_DIRS = new Set([
+  'workspaces',
+  'workspace',
+  'worktrees',
+  'worktree',
+  'projects',
+  'project',
+  'repos',
+  'repo',
+  'repositories',
+  'code',
+  'src',
+  'dev',
+  'orca',
+  'users',
+  'home',
+  'downloads',
+  'desktop',
+  'documents',
+  'tmp',
+]);
+
+/**
+ * The project a checkout belongs to, from its path. `…/workspaces/profitroblox/main`
+ * is project `profitroblox`; `…/projects/rshunter` is project `rshunter`.
+ */
+export function projectNameForPath(path: string | null | undefined): string | null {
+  if (!path) {
+    return null;
+  }
+  const normalized = path.replace(/\\/g, '/').replace(/\/+$/g, '');
+  const base = normalized.slice(normalized.lastIndexOf('/') + 1);
+  const parentPath = normalized.slice(0, normalized.lastIndexOf('/'));
+  const parent = parentPath.slice(parentPath.lastIndexOf('/') + 1);
+  if (parent && !CONTAINER_DIRS.has(parent.toLowerCase())) {
+    return parent;
+  }
+  return base || null;
+}
+
 /** The project checkout directory name shared by the run's workers, e.g. `orca-visualiser` in `…/orca-visualiser/borrow-w-…`. */
 function projectDirName(paths: string[]): string | null {
   const counts = new Map<string, number>();
@@ -602,6 +653,9 @@ function gitForPath(gitStats: NormalizeRaw['gitStats'], path: string | null): Gi
   }
   return null;
 }
+
+/** Terminal output fresher than this reads as a working agent; older reads as idle. */
+const TERMINAL_LIVE_MS = 120_000;
 
 export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: number, options: NormalizeOptions = {}): VizState {
   const mode = options.mode ?? prev?.mode ?? 'live';
@@ -764,6 +818,7 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
       liveness: representative.liveness,
       host: nodeHost,
       repo: relatedAgent?.repo ?? memoryWorktree?.repoName ?? null,
+      project: relatedAgent?.repo ?? memoryWorktree?.repoName ?? projectNameForPath(split.path),
       workspace: relatedAgent?.workspace ?? memoryWorktree?.worktreeName ?? null,
       worktreeId: representative.workspace,
       worktreePath: split.path,
@@ -876,6 +931,7 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
         liveness: null,
         host: coordinatorHost,
         repo: null,
+        project: null,
         workspace: null,
         worktreeId: null,
         worktreePath: coordinatorDevinSession?.workingDirectory ?? null,
@@ -921,6 +977,7 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
     const nodeId = `a:${agent.orcaSessionId ?? agent.paneKey ?? agent.worktreeId ?? agent.workspace ?? 'unknown'}`;
     const prevNode = prevNodeById.get(nodeId);
     const git = gitForPath(raw.gitStats, split.path);
+    const paneTerminal = agent.paneKey ? terminalIndex.byPaneKey.get(agent.paneKey) ?? null : null;
     nodes.push({
       id: nodeId,
       role: 'agent',
@@ -932,11 +989,12 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
       liveness: null,
       host: agent.hostId,
       repo: agent.repo,
+      project: agent.repo ?? projectNameForPath(split.path),
       workspace: agent.workspace,
       worktreeId: agent.worktreeId,
       worktreePath: split.path,
-      branch: git?.branch || null,
-      terminal: null,
+      branch: git?.branch || paneTerminal?.branch || null,
+      terminal: paneTerminal?.handle ?? null,
       paneKey: agent.paneKey,
       devinSessionId: directSession?.id ?? null,
       dispatchIds: [],
@@ -953,6 +1011,83 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
       unhandledMail: 0,
       stall: null,
     });
+  }
+
+  // Machine-wide truth: every connected agent terminal on every reachable
+  // environment becomes a satellite node, whether or not the selected run owns
+  // it. Terminals already claimed — by a run worker, the coordinator, or an
+  // agent-list pane — are skipped so nothing renders twice.
+  const claimedHandles = new Set<string>();
+  const claimedPaneKeys = new Set<string>();
+  for (const node of nodes) {
+    if (node.terminal) {
+      claimedHandles.add(node.terminal);
+    }
+    if (node.paneKey) {
+      claimedPaneKeys.add(node.paneKey);
+    }
+  }
+  if (coordinator?.terminal) {
+    claimedHandles.add(coordinator.terminal);
+  }
+  if (coordinator?.paneKey) {
+    claimedPaneKeys.add(coordinator.paneKey);
+  }
+  for (const terminal of terminalIndex.all) {
+    if (terminal.agentIdentity === null || !terminal.connected) {
+      continue;
+    }
+    if (claimedHandles.has(terminal.handle) || (terminal.paneKey !== null && claimedPaneKeys.has(terminal.paneKey))) {
+      continue;
+    }
+    const split = splitWorktreeId(terminal.worktreeId);
+    const worktreePath = terminal.worktreePath ?? split.path;
+    const memoryWorktree =
+      (terminal.worktreeId ? memoryLookup.worktreeByKey.get(normalizePathKey(terminal.worktreeId)) : undefined) ??
+      (worktreePath ? memoryLookup.worktreeByKey.get(normalizePathKey(worktreePath)) : undefined);
+    const freshOutput = terminal.lastOutputAt !== null && nowMs - terminal.lastOutputAt < TERMINAL_LIVE_MS;
+    const nodeId = `t:${terminal.handle}`;
+    const prevNode = prevNodeById.get(nodeId);
+    nodes.push({
+      id: nodeId,
+      role: 'agent',
+      agent: terminal.agentIdentity,
+      model: null,
+      title: terminal.title ? redact(terminal.title.replace(/^[^\p{L}\p{N}]+/u, '')) || null : null,
+      state: freshOutput ? 'working' : 'idle',
+      rawState: 'live',
+      liveness: null,
+      host:
+        (terminal.environmentName && terminal.environmentName !== 'local' ? terminal.environmentName : null) ??
+        displayHost(terminal.executionHostId, environments) ??
+        'local',
+      repo: memoryWorktree?.repoName ?? null,
+      project: memoryWorktree?.repoName ?? projectNameForPath(worktreePath),
+      workspace: memoryWorktree?.worktreeName ?? (worktreePath ? pathBasename(worktreePath) : null),
+      worktreeId: terminal.worktreeId,
+      worktreePath,
+      branch: terminal.branch,
+      terminal: terminal.handle,
+      paneKey: terminal.paneKey,
+      devinSessionId: null,
+      dispatchIds: [],
+      taskIds: [],
+      currentTaskTitle: null,
+      lastMessage: null,
+      updatedAtMs: terminal.lastOutputAt,
+      startedAtMs: prevNode?.startedAtMs ?? nowMs,
+      memoryBytes: null,
+      cpuPercent: null,
+      tools: null,
+      tokens: null,
+      spendUsd: null,
+      unhandledMail: 0,
+      stall: null,
+    });
+    claimedHandles.add(terminal.handle);
+    if (terminal.paneKey) {
+      claimedPaneKeys.add(terminal.paneKey);
+    }
   }
 
   const nodesByWorktree = new Map<string, AgentNode[]>();
@@ -1079,6 +1214,11 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
 
   const branchPaths = new Map<string, string>();
   for (const node of nodes) {
+    // The branch ring belongs to the focused run's topology; satellite
+    // worktrees cluster on the satellite ring instead of minting arcs here.
+    if (node.role === 'agent') {
+      continue;
+    }
     if (node.worktreePath) {
       branchPaths.set(normalizePathKey(node.worktreePath), node.worktreePath);
     }
@@ -1148,6 +1288,8 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
   const completedTasks = tasks.filter((task) => isCompletedStatus(task.status)).length;
   const failedTasks = tasks.filter((task) => isFailedStatus(task.status)).length;
   const stats: Stats = {
+    agentsRunningInRun: workerNodes.filter((node) => ['working', 'waiting', 'idle'].includes(node.state)).length,
+    agentsTotalInRun: workerNodes.length,
     agentsRunning: nodes.filter((node) => (node.role === 'worker' || node.role === 'agent') && ['working', 'waiting', 'idle'].includes(node.state)).length,
     agentsTotal: nodes.filter((node) => node.role === 'worker' || node.role === 'agent').length,
     openTasks,
@@ -1229,6 +1371,7 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
     generatedAtMs: nowMs,
     run: selectedRun ? { id: selectedRun.id, objective: redact(selectedRun.objective) } : null,
     runs: runsInput.slice(0, 20).map((run) => ({ id: run.id, objective: redact(run.objective) })),
+    pinnedRunId: options.pinnedRunId ?? null,
     coordinator,
     agents: nodes,
     branches,

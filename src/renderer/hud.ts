@@ -138,7 +138,7 @@ export class Hud {
     const r = this.refs;
 
     this.tRunning.set(stats.agentsRunning, now);
-    r.stats.running.sub.textContent = `of ${formatInt(stats.agentsTotal)} agents`;
+    r.stats.running.sub.textContent = `${formatInt(stats.agentsRunningInRun)} in run, ${formatInt(stats.agentsTotal)} on machine`;
     this.tOpen.set(stats.openTasks, now);
     r.stats.open.sub.textContent = state.tasks.length ? `${state.tasks.length} tasks in run` : '';
     this.tDone.set(stats.completedTasks, now);
@@ -168,8 +168,10 @@ export class Hud {
     const parked = state.agents.filter((a) => a.state === 'parked').length;
     const others = state.agents.filter((a) => a.role === 'agent').length;
     r.wheelSub.textContent = state.run
-      ? `${workers} workers, ${state.branches.length} branches${others ? `, ${others} other` : ''}${parked ? `, ${parked} parked` : ''}`
-      : 'no run';
+      ? `${workers} in run, ${state.branches.length} branches${others ? `, ${others} on machine` : ''}${parked ? `, ${parked} parked` : ''}`
+      : others
+        ? `${others} on machine`
+        : 'no run';
 
     r.runTitle.textContent = state.run?.objective ?? 'Waiting for an Orca run';
     this.renderVerdict(state, now);

@@ -14,6 +14,7 @@ const coordinator = (over: Partial<AgentNode>): AgentNode => ({
   liveness: null,
   host: 'local',
   repo: null,
+  project: null,
   workspace: null,
   worktreeId: null,
   worktreePath: null,
