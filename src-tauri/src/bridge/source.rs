@@ -103,15 +103,15 @@ fn valid_hex_id(value: &str, prefix: &str) -> bool {
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
-fn valid_run_id(value: &str) -> bool {
+pub(crate) fn valid_run_id(value: &str) -> bool {
     valid_hex_id(value, "run_")
 }
 
-fn valid_dispatch_id(value: &str) -> bool {
+pub(crate) fn valid_dispatch_id(value: &str) -> bool {
     valid_hex_id(value, "ctx_")
 }
 
-fn valid_terminal_id(value: &str) -> bool {
+pub(crate) fn valid_terminal_id(value: &str) -> bool {
     value.len() > 5
         && value.len() <= 72
         && value.starts_with("term_")
@@ -225,7 +225,7 @@ pub fn orca_command_words() -> Vec<Vec<&'static str>> {
     ]
 }
 
-fn run_executable(kind: Executable, args: &[String]) -> Result<super::run::ProcessOutput, String> {
+pub(crate) fn run_executable(kind: Executable, args: &[String]) -> Result<super::run::ProcessOutput, String> {
     let first_path = resolve(kind)?;
     match run_process(&first_path, args) {
         Ok(output) => Ok(output),

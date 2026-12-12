@@ -55,6 +55,26 @@ These were validated by reality while building the app: a worker's model quota r
 out mid-task, its session liveness went `unverifiable`, and a queued message sat
 undelivered â€” exactly the failure this app exists to surface.
 
+## Agent lifecycle control
+
+Live mode has a deliberately narrow write surface. Click a live agent on the
+wheel and the shell panel offers:
+
+- **park** â€” behind a confirm step that warns when the agent looks mid-work.
+  Parking closes the agent`s terminal (`orca terminal close`); its session is
+  not destroyed. The agent stays on the ring as a ghost: x-marked, near-empty
+  density, 0.0 GB in the RAM list, and never counted as running.
+- **dismiss** â€” a view action, not a delete: the ghost leaves the ring and the
+  "show dismissed" toggle in the shell panel brings it back. Dismiss choices
+  are kept in memory for the run of the app only.
+- **resume** â€” on a parked ghost that has a recorded Devin session, opens a
+  fresh terminal in its own worktree running `devin --resume <session>`.
+
+When a run owns the parked agent, the app also posts one non-waking status mail
+(`orchestration send --type status`) so the orchestrator can see the park. Every
+write op runs through the Rust bridge as a fixed, re-validated argv; the app can
+never type into an agent or send it a task.
+
 ## Modes
 
 | Mode | Data | How |
@@ -83,7 +103,7 @@ The strip is absent from layout when no OS media session exists. It uses dot-mat
 for track and artist, standard UI type for the transport controls and time, a one-pixel
 progress hairline, and only back/play-pause/next. When paused it dims rather than
 competing with the orange stall alarm. Missing artwork is rendered as a generated print
-plate — deliberately not a broken image or a music-note placeholder. Album art is not
+plate ï¿½ deliberately not a broken image or a music-note placeholder. Album art is not
 signal colour: the source image is downscaled, ordered-Bayer dithered, cached per track,
 and never animated. A pure 1-bit plate was tried first; at 54 CSS px real photographic
 covers collapsed into illegible speckle, so the shipped plate uses the documented
@@ -91,11 +111,11 @@ four-level exception while staying strictly monochrome.
 
 Fixture review is local and deterministic:
 
-- `?demo-music` — playing session cycling two bundled public-domain covers
-- `?demo-music=paused` — dimmed paused state
-- `?demo-music=no-art` — generated no-artwork plate
-- `?demo-music=long-title` — slow marquee; add `&motion=reduced` for ellipsis
-- `?demo-music=none` — nothing playing, strip removed
+- `?demo-music` ï¿½ playing session cycling two bundled public-domain covers
+- `?demo-music=paused` ï¿½ dimmed paused state
+- `?demo-music=no-art` ï¿½ generated no-artwork plate
+- `?demo-music=long-title` ï¿½ slow marquee; add `&motion=reduced` for ellipsis
+- `?demo-music=none` ï¿½ nothing playing, strip removed
 
 The macOS framework is built from the pinned vendored source by
 `scripts/build-mediaremote-adapter.sh`, with both arm64 and x86_64 slices requested for
@@ -115,11 +135,15 @@ Orca Visualiser is a local observer for the machine it runs on. It needs:
 - **Devin's local `sessions.db`** if you want token and spend data. Missing or unreadable
   data is shown as `n/a` while the healthy sources keep running.
 
-The app is **read-only and local-only** with respect to its sources. It never writes to Orca,
-git, or Devin's database; it executes fixed argument arrays without a shell, opens SQLite
-read-only with query-only mode, and does not send your paths, sessions, usage, or repository
-data anywhere. Its only intentional local writes are its settings file and the agent-facing
-snapshot cache below.
+The app is **local-only** and its reads are read-only. It never writes to git or
+Devin`s database; it executes fixed argument arrays without a shell, opens SQLite
+read-only with query-only mode, and does not send your paths, sessions, usage, or
+repository data anywhere. Its one write surface is the agent lifecycle described
+above â€” park / resume / dismiss / a status notice to the owning run â€” gated
+through a validated allowlist in the Rust bridge, with a confirm step before any
+terminal is closed. It can never send tasks, prompts or free-form input to an
+agent. Its other intentional local writes are its settings file and the
+agent-facing snapshot cache below.
 
 On first launch the app probes the machine once, caches that probe, and explains exactly
 where it looked if something is missing. You can open demo mode in one click, re-check after
@@ -164,10 +188,16 @@ facts from source when correctness matters.
 
 - The Rust bridge executes a fixed allowlist of **read-only** Orca/git commands â€”
   no shell, 8 s timeout, output caps, concurrency limited to 2. Even `orca
-  orchestration check` is excluded: it marks mail as handled, which is a mutation.
+  orchestration check` is excluded from reads: it marks mail as handled, which is
+  a mutation.
+- The bridge`s only write path is `agent_lifecycle`, in
+  `src-tauri/src/bridge/lifecycle.rs`: a closed set of ops (park via
+  `terminal close`, resume via `terminal create` + `devin --resume`, one
+  `orchestration send --type status` notice). Arguments are validated again in
+  Rust before anything spawns; unknown ops fail deserialization.
 - A repo-wide test (`readonly-guard.test.ts`) scans every TypeScript and Rust source
   for mutating orchestration subcommands and shell-spawn imports, and fails the build
-  if any appear.
+  if any appear â€” with exactly one named exemption, `bridge/lifecycle.rs`.
 - Devin's `sessions.db` is opened read-only (`SQLITE_OPEN_READ_ONLY` + `PRAGMA
   query_only`). Token usage and per-model spend come straight from message metadata;
   free models (like SWE-2.1 Max) cost nothing and are counted as nothing.

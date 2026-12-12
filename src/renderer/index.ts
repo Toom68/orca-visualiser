@@ -1,4 +1,5 @@
 import type { DataMode, ShellUpdate, VizEvent, VizState } from '../shared/contract';
+import type { LifecycleAction, LifecycleView } from '../lifecycle';
 import { RamChart } from './chart';
 import { buildStage, type StageRefs } from './dom';
 import { Feed } from './feed';
@@ -23,8 +24,14 @@ export interface Renderer {
   readonly musicHost: HTMLElement;
   /** Selection is reported outward so the app can start the shell source. */
   onAgentSelect: ((id: string | null) => void) | null;
+  /** Lifecycle button / ghost-toggle presses are reported outward; the app owns the write path. */
+  onLifecycleAction: ((action: LifecycleAction) => void) | null;
   /** Programmatic select — same path as a click. */
   selectAgent(id: string | null): void;
+  /** Currently selected agent id (debug/test seam). */
+  selectedId(): string | null;
+  /** Update the shell panel's lifecycle action row. */
+  setLifecycleView(view: LifecycleView): void;
   /** Agent ids currently in state, workers first (debug/test seam). */
   agentIds(): string[];
   setSourceMode(mode: DataMode | null): void;
@@ -69,10 +76,11 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
   const hud = new Hud(refs, reduced);
   const feed = new Feed(refs.feedClip, refs.feedList, refs.feedCount, reduced);
   const ramList = new RamAgentListView(refs.chartPanel, refs.chartAgents, refs.chartAgentsNote);
-  const shell = new ShellPanel(refs.shellPanel, refs.shellTitle, refs.shellStatus, refs.shellTail);
+  const shell = new ShellPanel(refs.shellPanel, refs.shellTitle, refs.shellStatus, refs.shellTail, refs.shellActions);
 
   let record: RecordSize | null = options.record;
   let latest: VizState | null = null;
+  let selected: string | null = null;
   let destroyed = false;
   let raf = 0;
   let last = performance.now();
@@ -239,8 +247,15 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
     controlsHost: refs.controlsHost,
     musicHost: refs.musicHost,
     onAgentSelect: null,
+    onLifecycleAction: null,
     selectAgent(id) {
       select(id);
+    },
+    selectedId() {
+      return selected;
+    },
+    setLifecycleView(view) {
+      shell.setLifecycle(view);
     },
     agentIds() {
       if (!latest) return [];
@@ -296,6 +311,7 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
   };
 
   const select = (id: string | null): void => {
+    selected = id;
     wheel.setSelected(id);
     ramList.setSelected(id);
     const node =
@@ -306,6 +322,13 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
   };
   wheel.onSelect = select;
   ramList.onSelect = select;
+  shell.onAction = (kind) => {
+    if (kind === 'toggleGhosts') {
+      api.onLifecycleAction?.({ kind: 'toggleGhosts' });
+    } else if (selected && (kind === 'park' || kind === 'resume' || kind === 'dismiss')) {
+      api.onLifecycleAction?.({ kind, agentId: selected });
+    }
+  };
 
   return api;
 }

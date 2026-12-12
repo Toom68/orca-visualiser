@@ -638,6 +638,85 @@ ol,ul { list-style: none; }
   user-select: text;
 }
 
+/* The instrument's gated write surface: park / resume / dismiss + ghost toggle. */
+.shell-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.4rem 0.75rem 0.55rem;
+  border-top: 1px solid var(--line);
+}
+.shell-act {
+  appearance: none;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--dim);
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  padding: 0.18rem 0.55rem;
+  cursor: pointer;
+}
+.shell-act:hover:not(:disabled) { color: var(--text); border-color: rgba(230,228,223,0.32); }
+.shell-act:disabled { opacity: 0.4; cursor: default; }
+.shell-act-note {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--faint);
+}
+.shell-ghosts { margin-left: auto; flex: none; }
+.shell-act-note + .shell-ghosts { margin-left: 0; }
+
+/* ------------------------------------------------------------- confirm */
+.confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(14, 15, 16, 0.72);
+}
+.confirm {
+  width: min(26rem, calc(100vw - 4rem));
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: var(--panel);
+  padding: 0.9rem 1rem 0.85rem;
+}
+.confirm-title {
+  margin: 0 0 0.45rem;
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  color: var(--text);
+}
+.confirm-body {
+  margin: 0 0 0.8rem;
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  color: var(--dim);
+}
+.confirm-row { display: flex; gap: 0.5rem; justify-content: flex-end; }
+.confirm-btn {
+  appearance: none;
+  background: transparent;
+  font-family: var(--font-ui);
+  font-size: var(--fs-sm);
+  color: var(--dim);
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  padding: 0.28rem 0.8rem;
+  cursor: pointer;
+}
+.confirm-btn:hover { color: var(--text); border-color: rgba(230,228,223,0.32); }
+.confirm-btn-act { color: var(--text); }
+
 /* ------------------------------------------------------------------- feed */
 .feed-clip { flex: 1; min-height: 0; overflow: hidden; padding: 0.25rem 0.5rem 0.4rem; }
 .feed-list { will-change: transform; }

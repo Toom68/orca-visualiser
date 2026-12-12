@@ -156,9 +156,16 @@ const STATE_PATTERNS: Partial<Record<AgentState, readonly string[]>> = {
     '..#..',
     '..#..',
   ],
+  parked: [
+    '#...#',
+    '.#.#.',
+    '..#..',
+    '.#.#.',
+    '#...#',
+  ],
 };
 
-const stateRank = (n: AgentNode): number => (n.stall ? 0 : n.state === 'failed' ? 1 : n.state === 'working' ? 2 : n.state === 'waiting' ? 3 : n.state === 'idle' ? 4 : 5);
+const stateRank = (n: AgentNode): number => (n.stall ? 0 : n.state === 'failed' ? 1 : n.state === 'working' ? 2 : n.state === 'waiting' ? 3 : n.state === 'idle' ? 4 : n.state === 'parked' ? 6 : 5);
 
 export class Wheel {
   private ctx: CanvasRenderingContext2D;
@@ -978,7 +985,7 @@ export class Wheel {
       const y0 = cy + uy * hubEdge;
       const x1 = v.x - ux * (v.r + 3);
       const y1 = v.y - uy * (v.r + 3);
-      const stateAlpha = v.to === 'working' ? 0.66 : v.to === 'waiting' ? 0.38 : v.to === 'failed' ? 0.26 : v.to === 'done' ? 0.1 : 0.18;
+      const stateAlpha = v.to === 'working' ? 0.66 : v.to === 'waiting' ? 0.38 : v.to === 'failed' ? 0.26 : v.to === 'done' || v.to === 'parked' ? 0.1 : 0.18;
       const spacing = v.to === 'working' ? 5.2 : 7.2;
       const size = v.to === 'working' ? 1.75 : 1.35;
       batchFor(stateAlpha * v.alpha, spacing, size).line(x0, y0, x1, y1, { spacing, size });
@@ -1028,7 +1035,7 @@ export class Wheel {
       if (v.alpha <= 0.02) continue;
       const { x, y, r } = v;
       const settle = easeOutCubic(v.mix);
-      const residueScale = v.to === 'done' ? lerp(1, 0.82, settle) : v.to === 'failed' ? lerp(1, 0.9, settle) : 1;
+      const residueScale = v.to === 'done' ? lerp(1, 0.82, settle) : v.to === 'failed' ? lerp(1, 0.9, settle) : v.to === 'parked' ? lerp(1, 0.86, settle) : 1;
       const drawR = r * residueScale;
       const scanActive = !this.reduced && (v.to === 'working' || v.to === 'waiting') && drawR > 5;
       const scanPhase = scanActive ? ((((this.time / 1000) / (v.to === 'working' ? 2.35 : 3.8)) + v.phase / TAU) % 1 + 1) % 1 : undefined;
@@ -1047,7 +1054,7 @@ export class Wheel {
         v.monoEpoch = this.epoch;
       }
       const m = v.mono;
-      ctx.globalAlpha = v.alpha * Math.min(1, (v.to === 'done' || v.to === 'idle' || v.to === 'unknown' ? 0.58 : 0.92) + v.flash * 0.3);
+      ctx.globalAlpha = v.alpha * Math.min(1, (v.to === 'done' || v.to === 'idle' || v.to === 'unknown' || v.to === 'parked' ? 0.58 : 0.92) + v.flash * 0.3);
       ctx.drawImage(m.canvas, x - m.w / 2, y - m.h / 2, m.w, m.h);
       this.drawStateMark(ctx, x, y, r, v.to, v.mix * v.alpha);
       if (v.mix < 1) this.drawStateMark(ctx, x, y, r, v.from, (1 - v.mix) * v.alpha);

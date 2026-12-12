@@ -8,6 +8,7 @@ export const densityForState = (state: AgentState): number => {
     case 'idle': return 0.3;
     case 'failed': return 0.2;
     case 'done': return 0.045;
+    case 'parked': return 0.028;
     default: return 0.12;
   }
 };
@@ -20,6 +21,7 @@ export const visibilityForState = (state: AgentState): number => {
     case 'idle': return 0.42;
     case 'failed': return 0.34;
     case 'done': return 0.15;
+    case 'parked': return 0.26;
     default: return 0.22;
   }
 };

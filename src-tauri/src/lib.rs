@@ -3,7 +3,8 @@ mod now_playing;
 mod vizstate;
 
 use bridge::{
-    configure_settings_path, current_machine_settings as bridge_current_machine_settings,
+    agent_lifecycle_sync, configure_settings_path,
+    current_machine_settings as bridge_current_machine_settings, LifecycleRequest, LifecycleResult,
     devin_default_model as bridge_devin_default_model, devin_max_row_id as bridge_devin_max_row_id,
     devin_dialogue_since as bridge_devin_dialogue_since, devin_sessions as bridge_devin_sessions, devin_usage_since as bridge_devin_usage_since,
     devin_usage_totals as bridge_devin_usage_totals, machine_status_sync,
@@ -93,6 +94,16 @@ async fn save_machine_settings(settings: MachineSettings) -> Result<MachineStatu
 }
 
 #[tauri::command]
+async fn agent_lifecycle(req: LifecycleRequest) -> LifecycleResult {
+    tauri::async_runtime::spawn_blocking(move || agent_lifecycle_sync(req))
+        .await
+        .unwrap_or_else(|error| LifecycleResult {
+            ok: false,
+            error: Some(format!("lifecycle task failed: {error}")),
+        })
+}
+
+#[tauri::command]
 async fn write_vizstate_snapshot(
     state_json: String,
     meta: VizStateSnapshotMeta,
@@ -139,6 +150,7 @@ pub fn run() {
             machine_status,
             machine_settings,
             save_machine_settings,
+            agent_lifecycle,
             write_vizstate_snapshot,
             now_playing_snapshot,
             now_playing_control,
