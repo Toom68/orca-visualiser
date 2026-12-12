@@ -13,6 +13,7 @@ fn adapter_paths() -> Option<(PathBuf, PathBuf)> {
     let exe = std::env::current_exe().ok()?;
     let exe_dir = exe.parent()?;
     let candidates = [
+        exe_dir.join("../Resources/resources/mediaremote-adapter"),
         exe_dir.join("../Resources/mediaremote-adapter"),
         exe_dir.join("resources/mediaremote-adapter"),
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/mediaremote-adapter"),
@@ -38,7 +39,7 @@ fn invoke_adapter(args: &[&str]) -> Result<String, String> {
     if output.timed_out {
         return Err("MediaRemote adapter timed out".into());
     }
-    if output.exit_code != 0 {
+    if output.exit_code != Some(0) {
         let msg = if output.stderr.trim().is_empty() { output.stdout.trim() } else { output.stderr.trim() };
         return Err(if msg.is_empty() { "MediaRemote adapter failed".into() } else { msg.into() });
     }
@@ -98,7 +99,7 @@ pub fn map_payload(payload: &Value) -> Option<NowPlayingSnapshot> {
 }
 
 pub fn snapshot() -> Result<Option<NowPlayingSnapshot>, String> {
-    let stdout = match invoke_adapter(&["get", "micros", "now"]) {
+    let stdout = match invoke_adapter(&["get", "--micros", "--now"]) {
         Ok(stdout) => stdout,
         Err(msg) if msg.contains("No now playing") || msg.contains("no application") => return Ok(None),
         Err(msg) => return Err(msg),
