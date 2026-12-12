@@ -13,6 +13,8 @@ import { ShellPanel } from './shell';
 import { SpriteCache } from './sprites';
 import { Wheel } from './wheel';
 
+export { projectKeyOf, projectLabelOf } from './wheel';
+
 export type RecordSize = '1920x1080' | '1080x1920';
 
 export interface RendererOptions {
@@ -39,7 +41,13 @@ export interface Renderer {
   agentIds(): string[];
   /** Hit-testable node positions in canvas CSS px (debug/test seam). */
   nodePositions(): { id: string; x: number; y: number; r: number }[];
-  /** Reset wheel camera: rotation and zoom back to defaults. */
+  /** Rings + their idle-collapse chips in canvas CSS px (debug/test seam). */
+  ringInfo(): ReturnType<Wheel['ringInfo']>;
+  /** Camera pan offset + eased/detented zoom (debug/test seam). */
+  cameraState(): { rot: number; zoomIndex: number; zoomC: number; ox: number; oy: number };
+  /** Apply the project-filter curation; returns the hidden-member count. */
+  setProjectFilter(hidden: ReadonlySet<string>): number;
+  /** Reset wheel camera: pan, zoom and rotation back to defaults. */
   resetView(): void;
   setSourceMode(mode: DataMode | null): void;
   setState(state: VizState): void;
@@ -351,6 +359,15 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
     },
     nodePositions() {
       return wheel.nodePositions();
+    },
+    ringInfo() {
+      return wheel.ringInfo();
+    },
+    cameraState() {
+      return wheel.cameraState();
+    },
+    setProjectFilter(hidden) {
+      return wheel.setProjectFilter(hidden);
     },
     resetView() {
       wheel.resetView();

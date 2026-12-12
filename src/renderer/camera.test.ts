@@ -31,20 +31,53 @@ describe('camera zoom detents', () => {
     expect(cam.zoomBy(-100)).toBe(-(ZOOM_STEPS.length - 1));
     expect(cam.zoomIndex).toBe(0);
   });
+
+  it('keeps the world point under the cursor pinned while easing', () => {
+    const cam = new Camera();
+    // World point (300, 200) is under cursor (300, 200) at zoom 1, offset 0.
+    cam.zoomBy(1, 300, 200);
+    for (let i = 0; i < 400; i++) cam.update(0.016, false);
+    expect(cam.zoomC).toBeCloseTo(cam.zoom, 4);
+    // After settling, screen = world * zoomC + offset still maps to (300, 200).
+    expect(300 * cam.zoomC + cam.ox).toBeCloseTo(300, 4);
+    expect(200 * cam.zoomC + cam.oy).toBeCloseTo(200, 4);
+  });
 });
 
-describe('camera rotate', () => {
+describe('camera pan', () => {
+  it('shifts the offset by exactly the pointer delta', () => {
+    const cam = new Camera();
+    cam.grabPan(100, 100);
+    cam.dragTo(140, 90, 0, 0.016);
+    cam.dragTo(90, 130, 0, 0.016);
+    expect(cam.ox).toBeCloseTo(-10, 6);
+    expect(cam.oy).toBeCloseTo(30, 6);
+    cam.release(false);
+  });
+
+  it('carries no inertia after release', () => {
+    const cam = new Camera();
+    cam.grabPan(0, 0);
+    cam.dragTo(40, 0, 0, 0.016);
+    cam.release(true);
+    const ox = cam.ox;
+    for (let i = 0; i < 60; i++) cam.update(0.016, false);
+    expect(cam.ox).toBe(ox);
+  });
+});
+
+describe('camera rotate (modifier drag)', () => {
   it('follows the pointer tangentially, including wraparound', () => {
     const cam = new Camera();
-    cam.grab(Math.PI - 0.05);
-    cam.dragTo(-Math.PI + 0.05, 0.016);
+    cam.grabRotate(Math.PI - 0.05);
+    cam.dragTo(0, 0, -Math.PI + 0.05, 0.016);
     expect(cam.rot).toBeCloseTo(0.1, 5);
   });
 
   it('decays release inertia to rest', () => {
     const cam = new Camera();
-    cam.grab(0);
-    cam.dragTo(0.5, 0.016);
+    cam.grabRotate(0);
+    cam.dragTo(0, 0, 0.5, 0.016);
     cam.release(true);
     const before = cam.rot;
     for (let i = 0; i < 200; i++) cam.update(0.016, false);
@@ -56,14 +89,33 @@ describe('camera rotate', () => {
 
   it('does not move on its own while grabbed or under reduced motion', () => {
     const cam = new Camera();
-    cam.grab(0);
-    cam.dragTo(0.4, 0.016);
+    cam.grabRotate(0);
+    cam.dragTo(0, 0, 0.4, 0.016);
     const rot = cam.rot;
     cam.update(0.016, false);
     expect(cam.rot).toBe(rot);
     cam.release(true);
     cam.update(0.016, true);
     expect(cam.rot).toBe(rot);
+  });
+});
+
+describe('camera reset', () => {
+  it('returns to centre, default detent and zero rotation', () => {
+    const cam = new Camera();
+    cam.grabPan(0, 0);
+    cam.dragTo(80, -30, 0, 0.016);
+    cam.release(false);
+    cam.zoomBy(2, 10, 10);
+    cam.grabRotate(0);
+    cam.dragTo(0, 0, 0.9, 0.016);
+    cam.release(false);
+    cam.reset();
+    expect(cam.rot).toBe(0);
+    expect(cam.ox).toBe(0);
+    expect(cam.oy).toBe(0);
+    expect(cam.zoomIndex).toBe(DEFAULT_ZOOM_INDEX);
+    expect(cam.zoomC).toBe(1);
   });
 });
 

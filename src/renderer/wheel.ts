@@ -8,6 +8,16 @@ import { layoutRings } from './constellation';
 import { densityForState, visibilityForState } from './state-visuals';
 import { SpriteCache, type TextSprite } from './sprites';
 import { Camera, hitTestNode } from './camera';
+import { glyphScale, idleExpand, isCollapsible, labelGate, memberGate } from './density';
+
+/**
+ * Which project ring a node belongs to — shared with the app/controls so the
+ * filter, the wheel and the hidden count all agree on the same bucketing.
+ */
+export const projectKeyOf = (node: Pick<AgentNode, 'project' | 'repo'>): string => (node.project ?? node.repo ?? 'unattributed').toLowerCase();
+
+/** Honest display name for a ring key's project — 'unattributed' when nothing resolved. */
+export const projectLabelOf = (node: Pick<AgentNode, 'project' | 'repo'>): string => node.project ?? node.repo ?? 'unattributed';
 
 export interface WheelOptions {
   reducedMotion: boolean;
@@ -52,6 +62,16 @@ interface NodeView {
   linkOffset: number;
   lx: number;
   ly: number;
+  /** World-space position (pre-camera); x/y stay screen-space for hit tests. */
+  wx: number;
+  wy: number;
+  /** Filter crossfade: eases to 0 while the node's project is filtered out. */
+  visC: number;
+  /** Effective on-screen presence last frame: alpha × filter × zoom gates. */
+  vis: number;
+  /** How far this member has sunk into its ring's pool (eased, not snapped). */
+  collapseC: number;
+  filteredOut: boolean;
 }
 
 interface BranchView {
@@ -123,6 +143,23 @@ interface RingView {
   countSprite: TextSprite | null;
   liveCount: number;
   epoch: number;
+  /** Screen-space projection of x/y/r under the camera, refreshed per frame. */
+  sx: number;
+  sy: number;
+  sr: number;
+  /** True while the ring has no live members — it fades out, then unmaps. */
+  dying: boolean;
+  /** Chip-clicked expansion: idle members render regardless of zoom. */
+  expanded: boolean;
+  /** 0–1: how far collapsed members have expanded (deep zoom or chip click). */
+  expandLevel: number;
+  chipX: number;
+  chipY: number;
+  chipR: number;
+  chipN: number;
+  chipVis: number;
+  chipSprite: TextSprite | null;
+  chipEpoch: number;
 }
 
 const MAX_PULSES = 64;
@@ -201,11 +238,22 @@ export class Wheel {
   private cx = 0;
   private cy = 0;
   private R = 200;
-  private bg: HTMLCanvasElement | null = null;
   private epoch = 1;
 
   private rotC = 0;
   private time = 0;
+  /** Semantic-zoom gates for the current eased zoom, refreshed in update(). */
+  private gateMember = 1;
+  private gateLabel = 1;
+  private glyph = 1;
+  /** Project keys hidden by the user's filter curation. */
+  private hiddenProjects = new Set<string>();
+  /** Members currently filtered out — the honest "N hidden by filter" count. */
+  private hiddenByFilter = 0;
+  /** Person node projected to screen space (camera transform of cx/cy). */
+  private px = 640;
+  private py = 360;
+  private personSR = 18;
 
   private state: VizState | null = null;
   private workers = new Map<string, NodeView>();
@@ -233,10 +281,10 @@ export class Wheel {
 
   /* ------------------------------------------------------ camera + select */
   private camera = new Camera();
-  private zoomApplied = -1;
   private selectedId: string | null = null;
   private pDown = false;
   private pMoved = false;
+  private pOnNode = false;
   private pId = -1;
   private pX0 = 0;
   private pY0 = 0;
@@ -307,7 +355,7 @@ export class Wheel {
     const rect = this.canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    return { x, y, angle: Math.atan2(y - this.cy, x - this.cx) };
+    return { x, y, angle: Math.atan2(y - this.py, x - this.px) };
   }
 
   private onPointerDown = (e: PointerEvent): void => {
@@ -320,7 +368,13 @@ export class Wheel {
     this.pY0 = p.y;
     this.pLastT = performance.now();
     this.canvas.dataset.dragging = '1';
-    this.camera.grab(p.angle);
+    // Maps pan, they don't spin: a drag from empty space pans; Shift keeps the
+    // old rotate affordance; a drag that begins on a node drags nothing.
+    this.pOnNode = this.hitTest(p.x, p.y) !== null;
+    if (!this.pOnNode) {
+      if (e.shiftKey) this.camera.grabRotate(p.angle);
+      else this.camera.grabPan(p.x, p.y);
+    }
     try {
       this.canvas.setPointerCapture(e.pointerId);
     } catch {
@@ -335,7 +389,7 @@ export class Wheel {
     const now = performance.now();
     const dt = (now - this.pLastT) / 1000;
     this.pLastT = now;
-    this.camera.dragTo(p.angle, dt);
+    this.camera.dragTo(p.x, p.y, p.angle, dt);
   };
 
   private onPointerUp = (e: PointerEvent): void => {
@@ -344,8 +398,15 @@ export class Wheel {
     this.canvas.dataset.dragging = '0';
     const p = this.pointerPos(e);
     if (!this.pMoved) {
+      // A member under the pointer always wins over the pool chip — the chip
+      // is only a click target where it does not cover a live member.
       const hit = this.hitTest(p.x, p.y);
-      this.onSelect?.(hit);
+      if (hit !== null) this.onSelect?.(hit);
+      else {
+        const chip = this.chipHit(p.x, p.y);
+        if (chip) chip.expanded = !chip.expanded;
+        else this.onSelect?.(null);
+      }
     }
     this.camera.release(!this.reduced);
   };
@@ -365,28 +426,73 @@ export class Wheel {
 
   private onWheel = (e: WheelEvent): void => {
     e.preventDefault();
-    this.camera.zoomBy(-e.deltaY / 120);
+    const p = this.pointerPos(e);
+    this.camera.zoomBy(-e.deltaY / 120, p.x, p.y);
   };
 
   private hitTest(x: number, y: number): string | null {
     const items: { id: string; x: number; y: number; r: number }[] = [];
-    for (const v of this.workers.values()) if (v.alpha > 0.3) items.push(v);
-    for (const v of this.satellites.values()) if (v.alpha > 0.3) items.push(v);
+    for (const v of this.workers.values()) if (v.vis > 0.3) items.push(v);
+    for (const v of this.satellites.values()) if (v.vis > 0.3) items.push(v);
     const hit = hitTestNode(items, x, y);
     return hit ? hit.id : null;
   }
 
-  /** Return the camera to its default detent and zero rotation. */
+  /** The clickable idle-collapse chip of the ring under the point, if any. */
+  private chipHit(x: number, y: number): RingView | null {
+    const items: { x: number; y: number; r: number; g: RingView }[] = [];
+    for (const g of this.rings.values()) {
+      if (g.chipVis > 0.4 && g.chipN > 0) items.push({ x: g.chipX, y: g.chipY, r: g.chipR, g });
+    }
+    const hit = hitTestNode(items, x, y, 8);
+    return hit ? hit.g : null;
+  }
+
+  /** Return the camera to its default detent, centred, unrotated. */
   resetView(): void {
     this.camera.reset();
+  }
+
+  /** Camera readback for the CDP harness: pan offset + eased/detented zoom. */
+  cameraState(): { rot: number; zoomIndex: number; zoomC: number; ox: number; oy: number } {
+    const c = this.camera;
+    return { rot: c.rot, zoomIndex: c.zoomIndex, zoomC: c.zoomC, ox: c.ox, oy: c.oy };
   }
 
   /** Hit-testable node positions in canvas CSS px — the CDP harness's truth. */
   nodePositions(): { id: string; x: number; y: number; r: number }[] {
     const out: { id: string; x: number; y: number; r: number }[] = [];
-    for (const v of this.workers.values()) if (v.alpha > 0.3) out.push({ id: v.id, x: v.x, y: v.y, r: v.r });
-    for (const v of this.satellites.values()) if (v.alpha > 0.3) out.push({ id: v.id, x: v.x, y: v.y, r: v.r });
+    for (const v of this.workers.values()) if (v.vis > 0.3) out.push({ id: v.id, x: v.x, y: v.y, r: v.r });
+    for (const v of this.satellites.values()) if (v.vis > 0.3) out.push({ id: v.id, x: v.x, y: v.y, r: v.r });
     return out;
+  }
+
+  /** Rings + their chips in canvas CSS px — filter and density test seam. */
+  ringInfo(): { key: string; label: string; x: number; y: number; r: number; liveCount: number; expanded: boolean; chip: { x: number; y: number; r: number; n: number } | null }[] {
+    const out: ReturnType<Wheel['ringInfo']> = [];
+    for (const g of this.rings.values()) {
+      out.push({
+        key: g.key,
+        label: g.label,
+        x: g.sx,
+        y: g.sy,
+        r: g.sr,
+        liveCount: g.members.filter((m) => !m.leaving).length,
+        expanded: g.expanded,
+        chip: g.chipVis > 0.05 && g.chipN > 0 ? { x: g.chipX, y: g.chipY, r: g.chipR, n: g.chipN } : null,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * The project-filter write: hide members whose ring key is in `hidden`.
+   * Returns how many members the filter currently removes — the honest count.
+   */
+  setProjectFilter(hidden: ReadonlySet<string>): number {
+    this.hiddenProjects = new Set(hidden);
+    this.relayoutRings();
+    return this.hiddenByFilter;
   }
 
   reset(): void {
@@ -403,7 +509,6 @@ export class Wheel {
     this.firstState = true;
     this.selectedId = null;
     this.camera.reset();
-    this.zoomApplied = -1;
     for (const p of this.pulses) p.active = false;
     for (const s of this.sparks) s.active = false;
   }
@@ -419,14 +524,15 @@ export class Wheel {
     this.sprites.setScale(this.bs);
     this.layout();
     this.epoch++;
-    this.buildBackground();
   }
 
   private layout(): void {
     const free = Math.max(120, this.cssW - this.insetL - this.insetR);
     const hLimit = this.cssH / 2 - 30;
     const wLimit = free / (2 * 1.62);
-    this.R = Math.max(70, Math.max(hLimit * 0.62, Math.min(hLimit, wLimit))) * this.camera.zoom;
+    // World geometry never carries the camera: zoom and pan are a projection
+    // applied on top, so the layout below is the same at every detent.
+    this.R = Math.max(70, Math.max(hLimit * 0.62, Math.min(hLimit, wLimit)));
     this.cx = this.insetL + free / 2;
     this.cy = this.cssH / 2 + 2;
     // The person anchors the constellation: a modest centre node, not a hub.
@@ -437,10 +543,19 @@ export class Wheel {
   /**
    * Recompute ring membership + target placements from the live node maps.
    * Ring centres ease toward targets in update(), so layout never pops.
+   * Filtered-out projects keep their nodes (they crossfade out) but surrender
+   * their rings — and the honest count of hidden members is kept for the HUD.
    */
   private relayoutRings(): void {
-    const members = [...this.workers.values(), ...this.satellites.values()].filter((v) => !v.gone);
-    for (const v of members) v.ringKey = (v.data.project ?? v.data.repo ?? 'other').toLowerCase();
+    const all = [...this.workers.values(), ...this.satellites.values()].filter((v) => !v.gone);
+    let hidden = 0;
+    for (const v of all) {
+      v.ringKey = projectKeyOf(v.data);
+      v.filteredOut = this.hiddenProjects.has(v.ringKey);
+      if (v.filteredOut) hidden++;
+    }
+    this.hiddenByFilter = hidden;
+    const members = all.filter((v) => !v.filteredOut);
     const byRing = new Map<string, NodeView[]>();
     for (const v of members) {
       const list = byRing.get(v.ringKey);
@@ -449,12 +564,11 @@ export class Wheel {
     }
     const specs = [...byRing.entries()].map(([key, list]) => ({
       key,
-      label: list[0]!.data.project ?? list[0]!.data.repo ?? 'other',
+      label: projectLabelOf(list[0]!.data),
       count: list.length,
     }));
-    const zoom = this.camera.zoom;
     for (const p of layoutRings(specs, this.cx, this.cy, this.cssW, this.cssH, this.insetL, this.insetR)) {
-      const tr = p.r * zoom;
+      const tr = p.r;
       const list = byRing.get(p.key)!;
       const spec = specs.find((s) => s.key === p.key)!;
       // Within a ring, same-host members sit adjacent — host grouping reads
@@ -484,8 +598,23 @@ export class Wheel {
           countSprite: null,
           liveCount: -1,
           epoch: 0,
+          sx: p.x,
+          sy: p.y,
+          sr: tr,
+          dying: false,
+          expanded: false,
+          expandLevel: 0,
+          chipX: p.x,
+          chipY: p.y,
+          chipR: 10,
+          chipN: 0,
+          chipVis: 0,
+          chipSprite: null,
+          chipEpoch: 0,
         };
         this.rings.set(p.key, g);
+      } else {
+        g.dying = false;
       }
       g.label = spec.label;
       g.tx = p.x;
@@ -495,40 +624,14 @@ export class Wheel {
       g.members = list;
     }
     for (const [key, g] of this.rings) {
-      if (!byRing.has(key)) this.rings.delete(key);
+      // A ring with no visible members fades out rather than popping, whether
+      // it lost them to the filter or to the agents leaving.
+      if (!byRing.has(key)) {
+        g.dying = true;
+        g.members = [];
+        if (g.vis <= 0.02) this.rings.delete(key);
+      }
     }
-  }
-
-  private buildBackground(): void {
-    const c = document.createElement('canvas');
-    c.width = this.canvas.width;
-    c.height = this.canvas.height;
-    const g = c.getContext('2d')!;
-    g.scale(this.bs, this.bs);
-    const { cx, cy } = this;
-    g.fillStyle = '#0e0f10';
-    g.fillRect(0, 0, this.cssW, this.cssH);
-
-    // A small dial ring around the person: the constellation's only fixed
-    // structure — the orbit circles themselves are drawn live so they can dim.
-    const dial = new DotBatch(this.bs);
-    dial.arc(cx, cy, this.personR + 14, 0, TAU, { spacing: 5.6, size: 1.4, closed: true });
-    const count = 48;
-    for (let i = 0; i < count; i++) {
-      const a = (i / count) * TAU;
-      const long = i % 6 === 0;
-      const r0 = this.personR + 22;
-      const r1 = this.personR + (long ? 30 : 26);
-      dial.line(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0, cx + Math.cos(a) * r1, cy + Math.sin(a) * r1, {
-        spacing: 3,
-        size: long ? 1.2 : 0.95,
-      });
-    }
-    g.fillStyle = PAPER_HEX;
-    g.globalAlpha = 0.12;
-    dial.fill(g);
-    g.globalAlpha = 1;
-    this.bg = c;
   }
 
   /* ----------------------------------------------------------------- data */
@@ -595,6 +698,12 @@ export class Wheel {
           linkOffset: Math.random() * 20,
           lx: 0,
           ly: 0,
+          wx: this.cx,
+          wy: this.cy,
+          visC: 1,
+          vis: 0,
+          collapseC: 0,
+          filteredOut: false,
         };
         fresh++;
         v.radius = this.personR * 0.6;
@@ -815,7 +924,11 @@ export class Wheel {
 
   private spawnPulse(fromId: string, toId: string, color: string, at: number, toBranch: boolean): void {
     const coordId = this.state?.coordinator?.id ?? null;
-    const endpoint = (id: string): boolean => id === PERSON_NODE_ID || id === coordId || this.workers.has(id) || this.satellites.has(id);
+    const endpoint = (id: string): boolean => {
+      if (id === PERSON_NODE_ID || id === coordId) return true;
+      const v = this.workers.get(id) ?? this.satellites.get(id);
+      return !!v && !v.filteredOut;
+    };
     const hasFrom = endpoint(fromId);
     const hasTo = toBranch ? this.branches.has(toId) : endpoint(toId);
     if (!hasFrom || !hasTo) return;
@@ -855,13 +968,13 @@ export class Wheel {
 
   private spawnSparks(id: string, kind: keyof typeof TOOL_HEX): void {
     const v = this.workers.get(id) ?? this.satellites.get(id);
-    if (!v) return;
+    if (!v || v.filteredOut) return;
     v.flash = Math.max(v.flash, 0.35);
     if (this.reduced) return;
     const color = TOOL_HEX[kind];
     const n = kind === 'edit' ? 4 : 5;
     const g = this.rings.get(v.ringKey);
-    const out = Math.atan2(v.y - (g?.y ?? this.cy), v.x - (g?.x ?? this.cx));
+    const out = Math.atan2(v.y - (g?.sy ?? this.py), v.x - (g?.sx ?? this.px));
     for (let i = 0; i < n; i++) {
       const s = this.sparks.find((p) => !p.active);
       if (!s) return;
@@ -887,8 +1000,10 @@ export class Wheel {
     const ctx = this.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    if (this.bg) ctx.drawImage(this.bg, 0, 0);
     ctx.setTransform(this.bs, 0, 0, this.bs, 0, 0);
+    // The field is one flat fill — the person dial moved into drawPerson.
+    ctx.fillStyle = '#0e0f10';
+    ctx.fillRect(0, 0, this.cssW, this.cssH);
 
     this.update(dt, timeMs);
     this.drawConstellation(ctx);
@@ -905,13 +1020,14 @@ export class Wheel {
   private update(dt: number, t: number): void {
     this.camera.update(dt, this.reduced);
     this.rotC = this.camera.rot;
-    if (this.camera.zoomIndex !== this.zoomApplied) {
-      this.zoomApplied = this.camera.zoomIndex;
-      this.layout();
-      this.buildBackground();
-    }
+    const z = this.camera.zoomC;
+    const ox = this.camera.ox;
+    const oy = this.camera.oy;
+    this.gateMember = memberGate(z);
+    this.gateLabel = labelGate(z);
+    this.glyph = glyphScale(z);
     for (const g of this.rings.values()) {
-      g.vis = Math.min(1, g.vis + dt * 1.6);
+      g.vis = g.dying ? Math.max(0, g.vis - dt * 2.4) : Math.min(1, g.vis + dt * 1.6);
       if (this.reduced) {
         g.x = g.tx;
         g.y = g.ty;
@@ -921,6 +1037,47 @@ export class Wheel {
         g.y = damp(g.y, g.ty, 4.5, dt);
         g.r = damp(g.r, g.tr, 4.5, dt);
       }
+      g.sx = g.x * z + ox;
+      g.sy = g.y * z + oy;
+      g.sr = g.r * z;
+      // Deep zoom expands pooled members back onto the orbit; a chip click
+      // pins the ring expanded regardless of where the camera sits.
+      g.expandLevel = Math.max(g.expanded ? 1 : 0, idleExpand(z));
+      let chipN = 0;
+      let chipMx = 0;
+      let chipMy = 0;
+      for (const v of g.members) {
+        if (isCollapsible(v.data) && !v.leaving) {
+          chipN++;
+          const a = v.angle + this.rotC;
+          chipMx += Math.cos(a);
+          chipMy += Math.sin(a);
+        }
+      }
+      g.chipN = chipN;
+      // Expanded rings keep the chip as a "−N" badge just off the orbit so
+      // the pool can be re-collapsed; otherwise it rides the orbit as "+N".
+      const chipTarget = chipN > 0 ? Math.max(1 - Math.min(1, g.expandLevel), g.expanded ? 1 : 0) : 0;
+      g.chipVis = this.reduced ? chipTarget : damp(g.chipVis, chipTarget, 8, dt);
+      if (chipN > 0) {
+        let ma = Math.atan2(chipMy, chipMx);
+        if (chipMx * chipMx + chipMy * chipMy < 1e-4) ma = -Math.PI / 2;
+        const ux = Math.cos(ma);
+        const uy = Math.sin(ma);
+        g.chipR = clamp(g.nodeR * this.glyph * 0.82, 8, 20);
+        const off = g.expanded ? g.chipR * 2.6 : 0;
+        g.chipX = (g.x + ux * g.r) * z + ox + ux * off;
+        g.chipY = (g.y + uy * g.r) * z + oy + uy * off;
+      }
+      if (g.dying && g.vis <= 0) this.rings.delete(g.key);
+    }
+    this.px = this.cx * z + ox;
+    this.py = this.cy * z + oy;
+    this.personSR = this.personR * this.glyph;
+    // The filter is a crossfade, not a deletion: hidden members keep their
+    // last world position and sink out of view while their rings unmap.
+    for (const v of [...this.workers.values(), ...this.satellites.values()]) {
+      v.visC = this.reduced ? (v.filteredOut ? 0 : 1) : damp(v.visC, v.filteredOut ? 0 : 1, 9, dt);
     }
     const settle = (v: NodeView, index: number, count: number): void => {
       if (v.delay > 0) {
@@ -948,6 +1105,9 @@ export class Wheel {
       }
       v.flash = Math.max(0, v.flash - dt * 1.7);
       v.stall = damp(v.stall, v.data.stall ? 1 : 0, 6, dt);
+      // Sinking into the idle pool is a crossfade, not a gate: a worker that
+      // just finished or went quiet eases into the chip over ~a second.
+      v.collapseC = this.reduced ? (isCollapsible(v.data) ? 1 : 0) : damp(v.collapseC, isCollapsible(v.data) ? 1 : 0, 2.8, dt);
     };
 
     for (const g of this.rings.values()) {
@@ -987,17 +1147,29 @@ export class Wheel {
     void t;
   }
 
+  /**
+   * Slot a member: world position on its ring's orbit first, then the camera
+   * projection (world × zoom + offset) gives the screen position hit tests
+   * and sprites consume. Effective visibility folds in the filter crossfade
+   * and the semantic zoom gates, so nothing downstream re-derives them.
+   */
   private place(v: NodeView): void {
     const g = this.rings.get(v.ringKey);
-    const cx = g?.x ?? this.cx;
-    const cy = g?.y ?? this.cy;
+    const rcx = g?.x ?? this.cx;
+    const rcy = g?.y ?? this.cy;
     const a = v.angle + this.rotC;
-    v.x = cx + Math.cos(a) * v.radius;
-    v.y = cy + Math.sin(a) * v.radius;
-    const base = g?.nodeR ?? 14;
+    v.wx = rcx + Math.cos(a) * v.radius;
+    v.wy = rcy + Math.sin(a) * v.radius;
+    const z = this.camera.zoomC;
+    v.x = v.wx * z + this.camera.ox;
+    v.y = v.wy * z + this.camera.oy;
+    const base = (g?.nodeR ?? 14) * this.glyph;
     v.r = base * easeOutBack(clamp(v.appear, 0, 1));
     if (!Number.isFinite(v.r) || v.r < 0) v.r = 0;
     v.alpha = easeOutCubic(clamp(v.appear, 0, 1));
+    const gate = v.data.stall ? 1 : this.gateMember;
+    const expand = lerp(1, g?.expandLevel ?? 1, v.collapseC);
+    v.vis = v.alpha * v.visC * gate * expand;
   }
 
   /** Pinning a run scopes the view: rings holding run members stay bright. */
@@ -1055,11 +1227,11 @@ export class Wheel {
         perRing.set(g.key, idx + 1);
         a = -Math.PI / 2 + this.rotC + idx * 1.1;
       }
-      const R = g.r + 26;
+      const R = g.sr + 26;
       b.screenAngle = a;
-      b.x = g.x + Math.cos(a) * R;
-      b.y = g.y + Math.sin(a) * R;
-      const dim = this.ringDim(g) * g.vis;
+      b.x = g.sx + Math.cos(a) * R;
+      b.y = g.sy + Math.sin(a) * R;
+      const dim = this.ringDim(g) * g.vis * this.gateMember;
       const w = b.width * b.appear;
       const known = b.data.linesAdded !== null || b.data.linesRemoved !== null;
       const add = Math.max(0, b.added);
@@ -1069,7 +1241,7 @@ export class Wheel {
       const a0 = a - w / 2;
       const a1 = a + w / 2;
       const split = a0 + (a1 - a0) * fa;
-      batchFor(b.appear * dim * (known ? 0.32 : 0.18)).arc(g.x, g.y, R, a0, a1, { spacing: 5.2, size: known ? 1.65 : 1.3 });
+      batchFor(b.appear * dim * (known ? 0.32 : 0.18)).arc(g.sx, g.sy, R, a0, a1, { spacing: 5.2, size: known ? 1.65 : 1.3 });
 
       if (known && total > 0) {
         const tickCount = (n: number, span: number): number => {
@@ -1085,14 +1257,14 @@ export class Wheel {
           for (let i = 0; i < count; i++) {
             const k = count === 1 ? 0.5 : i / (count - 1);
             const aa = from + span * (0.14 + 0.72 * k);
-            for (const rr of [R - 2.8, R + 2.8]) batch.dot(g.x + Math.cos(aa) * rr, g.y + Math.sin(aa) * rr, 1.45);
+            for (const rr of [R - 2.8, R + 2.8]) batch.dot(g.sx + Math.cos(aa) * rr, g.sy + Math.sin(aa) * rr, 1.45);
           }
         };
         addTicks(add, ADDED_HEX, a0, split);
         addTicks(rem, REMOVED_HEX, split, a1);
       }
 
-      if (b.flash > 0.02) batchFor(b.appear * dim * b.flash * 0.72).arc(g.x, g.y, R, a0, a1, { spacing: 3.4, size: 2.0 });
+      if (b.flash > 0.02) batchFor(b.appear * dim * b.flash * 0.72).arc(g.sx, g.sy, R, a0, a1, { spacing: 3.4, size: 2.0 });
     }
 
     ctx.fillStyle = PAPER_HEX;
@@ -1129,20 +1301,20 @@ export class Wheel {
     for (const g of this.rings.values()) {
       const dim = this.ringDim(g) * g.vis;
       for (const v of g.members) {
-        if (v.alpha <= 0.02) continue;
-        const dx = v.x - g.x;
-        const dy = v.y - g.y;
+        if (v.vis <= 0.02) continue;
+        const dx = v.x - g.sx;
+        const dy = v.y - g.sy;
         const d = Math.hypot(dx, dy) || 1;
         const ux = dx / d;
         const uy = dy / d;
-        const x0 = g.x + ux * 16;
-        const y0 = g.y + uy * 16;
+        const x0 = g.sx + ux * 16;
+        const y0 = g.sy + uy * 16;
         const x1 = v.x - ux * (v.r + 3);
         const y1 = v.y - uy * (v.r + 3);
         const stateAlpha = v.to === 'working' ? 0.6 : v.to === 'waiting' ? 0.34 : v.to === 'failed' ? 0.24 : v.to === 'done' || v.to === 'parked' ? 0.09 : 0.16;
         const spacing = v.to === 'working' ? 5.2 : 7.2;
         const size = v.to === 'working' ? 1.7 : 1.3;
-        batchFor(stateAlpha * v.alpha * dim, spacing, size).line(x0, y0, x1, y1, { spacing, size });
+        batchFor(stateAlpha * v.vis * dim, spacing, size).line(x0, y0, x1, y1, { spacing, size });
       }
     }
 
@@ -1156,18 +1328,18 @@ export class Wheel {
     // node to wherever the coordinator sits on its ring.
     const coordId = this.state?.coordinator?.id ?? null;
     const coord = coordId ? this.workers.get(coordId) ?? this.satellites.get(coordId) : undefined;
-    if (coord && coord.alpha > 0.05) {
-      const dx = coord.x - this.cx;
-      const dy = coord.y - this.cy;
+    if (coord && coord.vis > 0.05) {
+      const dx = coord.x - this.px;
+      const dy = coord.y - this.py;
       const d = Math.hypot(dx, dy) || 1;
       const ux = dx / d;
       const uy = dy / d;
       const personLink = new DotBatch(this.bs);
-      personLink.line(this.cx + ux * (this.personR + 3), this.cy + uy * (this.personR + 3), coord.x - ux * (coord.r + 3), coord.y - uy * (coord.r + 3), {
+      personLink.line(this.px + ux * (this.personSR + 3), this.py + uy * (this.personSR + 3), coord.x - ux * (coord.r + 3), coord.y - uy * (coord.r + 3), {
         spacing: 6.5,
         size: 1.55,
       });
-      ctx.globalAlpha = 0.32 * coord.alpha;
+      ctx.globalAlpha = 0.32 * coord.vis;
       personLink.fill(ctx);
     }
     ctx.globalAlpha = 1;
@@ -1185,35 +1357,35 @@ export class Wheel {
 
       // The orbit itself: a closed dotted circle — the membership boundary.
       const orbit = new DotBatch(this.bs);
-      orbit.arc(g.x, g.y, g.r, 0, TAU, { spacing: 5.0, size: 1.35, closed: true });
+      orbit.arc(g.sx, g.sy, g.sr, 0, TAU, { spacing: 5.0, size: 1.35, closed: true });
       ctx.fillStyle = PAPER_HEX;
       ctx.globalAlpha = g.vis * dim * (focused ? 0.3 : 0.15);
       orbit.fill(ctx);
 
       // Host arcs outside the orbit: contiguous same-host runs, drawn fainter
-      // for non-live hosts. Only when the ring actually mixes machines.
+      // for non-live hosts. Member-level detail, so it fades at map scale.
       const hostGroups = this.ringHostGroups(g);
       if (hostGroups.length > 1) {
         const slot = TAU / Math.max(1, g.members.length);
-        const r0 = g.r + 10;
+        const r0 = g.sr + 10;
         for (const hg of hostGroups) {
           const pad = slot * 0.44;
           const arcs = new DotBatch(this.bs);
-          arcs.arc(g.x, g.y, r0, hg.a0 - pad, hg.a1 + pad, { spacing: 5.2, size: 1.5 });
+          arcs.arc(g.sx, g.sy, r0, hg.a0 - pad, hg.a1 + pad, { spacing: 5.2, size: 1.5 });
           for (const a of [hg.a0 - pad, hg.a1 + pad]) {
-            arcs.line(g.x + Math.cos(a) * (r0 - 5), g.y + Math.sin(a) * (r0 - 5), g.x + Math.cos(a) * (r0 + 5), g.y + Math.sin(a) * (r0 + 5), {
+            arcs.line(g.sx + Math.cos(a) * (r0 - 5), g.sy + Math.sin(a) * (r0 - 5), g.sx + Math.cos(a) * (r0 + 5), g.sy + Math.sin(a) * (r0 + 5), {
               spacing: 3.4,
               size: 1.5,
             });
           }
-          ctx.globalAlpha = (hg.state === 'live' ? 0.3 : hg.state === 'stale' ? 0.16 : 0.1) * g.vis * dim;
+          ctx.globalAlpha = (hg.state === 'live' ? 0.3 : hg.state === 'stale' ? 0.16 : 0.1) * g.vis * dim * this.gateMember;
           arcs.fill(ctx);
         }
       }
 
       for (const v of g.members) {
         this.place(v);
-        if (v.alpha <= 0.02) continue;
+        if (v.vis <= 0.02) continue;
         const hdim = this.hostDim(v.data.hostId);
         const { x, y, r } = v;
         const settle = easeOutCubic(v.mix);
@@ -1223,11 +1395,11 @@ export class Wheel {
         const scanPhase = scanActive ? ((((this.time / 1000) / (v.to === 'working' ? 2.35 : 3.8)) + v.phase / TAU) % 1 + 1) % 1 : undefined;
         const disc = this.sprites.halftoneDisc(drawR, v.density * (0.55 + 0.45 * hdim), PAPER_HEX);
         const vis = visibilityForState(v.to);
-        ctx.globalAlpha = v.alpha * dim * hdim * Math.min(1, vis + v.flash * 0.32);
+        ctx.globalAlpha = v.vis * dim * hdim * Math.min(1, vis + v.flash * 0.32);
         ctx.drawImage(disc.canvas, x - disc.w / 2, y - disc.h / 2, disc.w, disc.h);
         if (scanActive && scanPhase !== undefined) {
           const scan = this.sprites.scanlineDisc(drawR, scanPhase, v.to === 'waiting');
-          ctx.globalAlpha = v.alpha * dim * (v.to === 'working' ? 0.3 : 0.18);
+          ctx.globalAlpha = v.vis * dim * (v.to === 'working' ? 0.3 : 0.18);
           ctx.drawImage(scan.canvas, x - scan.w / 2, y - scan.h / 2, scan.w, scan.h);
         }
 
@@ -1237,15 +1409,48 @@ export class Wheel {
             v.monoEpoch = this.epoch;
           }
           const m = v.mono;
-          ctx.globalAlpha = v.alpha * dim * hdim * Math.min(1, (v.to === 'done' || v.to === 'idle' || v.to === 'unknown' || v.to === 'parked' ? 0.58 : 0.92) + v.flash * 0.3);
+          ctx.globalAlpha = v.vis * dim * hdim * Math.min(1, (v.to === 'done' || v.to === 'idle' || v.to === 'unknown' || v.to === 'parked' ? 0.58 : 0.92) + v.flash * 0.3);
           ctx.drawImage(m.canvas, x - m.w / 2, y - m.h / 2, m.w, m.h);
         }
-        this.drawStateMark(ctx, x, y, r, v.to, v.mix * v.alpha * dim * hdim);
-        if (v.mix < 1) this.drawStateMark(ctx, x, y, r, v.from, (1 - v.mix) * v.alpha * dim * hdim);
-        if (v.id === this.selectedId) this.strokeSelection(ctx, x, y, r, v.alpha);
+        this.drawStateMark(ctx, x, y, r, v.to, v.mix * v.vis * dim * hdim);
+        if (v.mix < 1) this.drawStateMark(ctx, x, y, r, v.from, (1 - v.mix) * v.vis * dim * hdim);
+        if (v.id === this.selectedId) this.strokeSelection(ctx, x, y, r, v.vis);
+      }
+
+      // The pooled idle presence: one small stippled dot on the orbit at the
+      // collapsed members' mean angle, counting what was set aside.
+      if (g.chipVis > 0.02 && g.chipN > 0) {
+        const chipAlpha = g.chipVis * g.vis * dim;
+        const chipDisc = this.sprites.halftoneDisc(g.chipR, 0.34, PAPER_HEX, {
+          label: `${g.expanded ? '-' : '+'}${g.chipN}`,
+          labelFont: mono(650, Math.round(Math.max(9, g.chipR * 0.62))),
+        });
+        ctx.globalAlpha = chipAlpha * 0.9;
+        ctx.drawImage(chipDisc.canvas, g.chipX - chipDisc.w / 2, g.chipY - chipDisc.h / 2, chipDisc.w, chipDisc.h);
+        if (!g.chipSprite || g.chipEpoch !== this.epoch) {
+          g.chipSprite = this.sprites.text('idle', { font: mono(500, 8), color: FAINT_HEX, plate: true, plateColor: PLATE, align: 'center' });
+          g.chipEpoch = this.epoch;
+        }
+        const cs = g.chipSprite;
+        if (cs && g.chipR >= 10) {
+          ctx.globalAlpha = chipAlpha * 0.75;
+          ctx.drawImage(cs.canvas, g.chipX - cs.w / 2, g.chipY + g.chipR + 3, cs.w, cs.h);
+        }
       }
 
       this.drawRingLabel(ctx, g, dim);
+    }
+    // Members of filtered projects ghost out at their last world positions —
+    // the map transform keeps them attached to the space while they sink.
+    const z = this.camera.zoomC;
+    for (const v of [...this.workers.values(), ...this.satellites.values()]) {
+      if (!v.filteredOut || v.visC <= 0.02 || v.alpha <= 0.02) continue;
+      v.x = v.wx * z + this.camera.ox;
+      v.y = v.wy * z + this.camera.oy;
+      v.vis = v.alpha * v.visC;
+      const disc = this.sprites.halftoneDisc(v.r, v.density, PAPER_HEX);
+      ctx.globalAlpha = v.vis * 0.9;
+      ctx.drawImage(disc.canvas, v.x - disc.w / 2, v.y - disc.h / 2, disc.w, disc.h);
     }
     ctx.globalAlpha = 1;
   }
@@ -1263,15 +1468,15 @@ export class Wheel {
     const name = g.nameSprite;
     const count = g.countSprite;
     const totalH = (name?.h ?? 0) + (count ? count.h + 1 : 0);
-    let y = g.y - totalH / 2;
+    let y = g.sy - totalH / 2;
     if (name) {
       ctx.globalAlpha = alpha;
-      ctx.drawImage(name.canvas, g.x - name.w / 2, y, name.w, name.h);
+      ctx.drawImage(name.canvas, g.sx - name.w / 2, y, name.w, name.h);
       y += name.h + 1;
     }
     if (count) {
       ctx.globalAlpha = alpha * 0.85;
-      ctx.drawImage(count.canvas, g.x - count.w / 2, y, count.w, count.h);
+      ctx.drawImage(count.canvas, g.sx - count.w / 2, y, count.w, count.h);
     }
   }
 
@@ -1305,24 +1510,44 @@ export class Wheel {
   }
 
   private drawPerson(ctx: CanvasRenderingContext2D): void {
-    const disc = this.sprites.halftonePerson(this.personR, PAPER_HEX);
+    const { px, py } = this;
+    const pr = this.personSR;
+    // The dial ring around the person is part of the map, not the viewport:
+    // it pans and zooms with everything else, so it is drawn live per frame.
+    const dial = new DotBatch(this.bs);
+    dial.arc(px, py, pr + 14, 0, TAU, { spacing: 5.6, size: 1.4, closed: true });
+    const count = 48;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * TAU;
+      const long = i % 6 === 0;
+      const r0 = pr + 22;
+      const r1 = pr + (long ? 30 : 26);
+      dial.line(px + Math.cos(a) * r0, py + Math.sin(a) * r0, px + Math.cos(a) * r1, py + Math.sin(a) * r1, {
+        spacing: 3,
+        size: long ? 1.2 : 0.95,
+      });
+    }
+    ctx.fillStyle = PAPER_HEX;
+    ctx.globalAlpha = 0.12;
+    dial.fill(ctx);
+    const disc = this.sprites.halftonePerson(pr, PAPER_HEX);
     ctx.globalAlpha = 0.92;
-    ctx.drawImage(disc.canvas, this.cx - disc.w / 2, this.cy - disc.h / 2, disc.w, disc.h);
+    ctx.drawImage(disc.canvas, px - disc.w / 2, py - disc.h / 2, disc.w, disc.h);
     if (this.personLabelEpoch !== this.epoch || !this.personLabel) {
       this.personLabel = this.sprites.text('you', { font: ui(550, 11), color: DIM_HEX, align: 'center' });
       this.personLabelEpoch = this.epoch;
     }
     const label = this.personLabel;
     ctx.globalAlpha = 0.78;
-    ctx.drawImage(label.canvas, this.cx - label.w / 2, this.cy + this.personR + 7, label.w, label.h);
+    ctx.drawImage(label.canvas, px - label.w / 2, py + pr + 7, label.w, label.h);
     ctx.globalAlpha = 1;
   }
 
   private nodePoint(id: string, out: { x: number; y: number }): number {
     if (id === PERSON_NODE_ID) {
-      out.x = this.cx;
-      out.y = this.cy;
-      return this.personR + 3;
+      out.x = this.px;
+      out.y = this.py;
+      return this.personSR + 3;
     }
     const w = this.workers.get(id) ?? this.satellites.get(id);
     if (w) {
@@ -1394,8 +1619,8 @@ export class Wheel {
       const ey = b.y - uy * rb;
       const mx = (sx + ex) / 2;
       const my = (sy + ey) / 2;
-      const qx = p.curved ? mx + (this.cx - mx) * 0.55 : mx;
-      const qy = p.curved ? my + (this.cy - my) * 0.55 : my;
+      const qx = p.curved ? mx + (this.px - mx) * 0.55 : mx;
+      const qy = p.curved ? my + (this.py - my) * 0.55 : my;
 
       if (this.reduced) {
         // Reduced motion keeps the event and direction legible as a static dotted
@@ -1488,9 +1713,9 @@ export class Wheel {
   private drawStallRings(ctx: CanvasRenderingContext2D, now: number): void {
     const t = now / 1000;
     for (const v of this.workerOrder) {
-      if (v.stall < 0.02) continue;
+      if (v.stall < 0.02 || v.filteredOut) continue;
       const { x, y, r } = v;
-      ctx.globalAlpha = v.stall * v.alpha;
+      ctx.globalAlpha = v.stall * v.vis;
       // Steady hot rim: the only saturated object in the system.
       ctx.strokeStyle = STALL_HEX;
       ctx.lineWidth = 2.4;
@@ -1499,20 +1724,20 @@ export class Wheel {
       ctx.stroke();
       // One crisp expanding ring keeps the alarm kinetic without bloom.
       if (this.reduced) {
-        ctx.globalAlpha = v.stall * v.alpha * 0.72;
+        ctx.globalAlpha = v.stall * v.vis * 0.72;
         const s = r * 3.6;
         ctx.drawImage(this.sprites.ring(STALL_HEX, 128, 2), x - s / 2, y - s / 2, s, s);
       } else {
         const f = (t * 0.72) % 1;
         const s = r * (2.4 + f * 2.6);
-        ctx.globalAlpha = v.stall * v.alpha * (1 - f) * 0.8;
+        ctx.globalAlpha = v.stall * v.vis * (1 - f) * 0.8;
         ctx.drawImage(this.sprites.ring(STALL_HEX, 128, 2), x - s / 2, y - s / 2, s, s);
       }
       // Hazard badge, top-left of the node.
       const bx = x - r * 0.78;
       const by = y - r * 0.78;
       const bk = Math.max(6, r * 0.42);
-      ctx.globalAlpha = v.stall * v.alpha;
+      ctx.globalAlpha = v.stall * v.vis;
       ctx.fillStyle = STALL_HEX;
       ctx.strokeStyle = '#0e0f10';
       ctx.lineWidth = 1.8;
@@ -1588,16 +1813,20 @@ export class Wheel {
   /** Greedy label placement with collision culling; labels fade in and out so nothing pops. */
   private placeLabels(): void {
     this.rectCount = 0;
-    for (const v of this.workers.values()) if (v.alpha > 0.05) this.pushRect(v.x - v.r - 2, v.y - v.r - 2, v.x + v.r + 2, v.y + v.r + 2);
-    for (const v of this.satellites.values()) if (v.alpha > 0.05) this.pushRect(v.x - v.r - 2, v.y - v.r - 2, v.x + v.r + 2, v.y + v.r + 2);
-    const { cx, cy } = this;
-    this.pushRect(cx - this.personR - 24, cy - this.personR - 16, cx + this.personR + 24, cy + this.personR + 30);
+    for (const v of this.workers.values()) if (v.vis > 0.05) this.pushRect(v.x - v.r - 2, v.y - v.r - 2, v.x + v.r + 2, v.y + v.r + 2);
+    for (const v of this.satellites.values()) if (v.vis > 0.05) this.pushRect(v.x - v.r - 2, v.y - v.r - 2, v.x + v.r + 2, v.y + v.r + 2);
+    const { px: pcx, py: pcy } = this;
+    this.pushRect(pcx - this.personSR - 24, pcy - this.personSR - 16, pcx + this.personSR + 24, pcy + this.personSR + 30);
     // Ring-centre labels are owned territory: node labels route around them.
+    // Chips are territory too — labels must not sit on the idle counter.
     for (const g of this.rings.values()) {
       if (g.vis <= 0.02) continue;
       const w = Math.max(g.nameSprite?.w ?? 0, g.countSprite?.w ?? 0);
       const h = (g.nameSprite?.h ?? 0) + (g.countSprite ? g.countSprite.h + 1 : 0);
-      this.pushRect(g.x - w / 2 - 4, g.y - h / 2 - 4, g.x + w / 2 + 4, g.y + h / 2 + 4);
+      this.pushRect(g.sx - w / 2 - 4, g.sy - h / 2 - 4, g.sx + w / 2 + 4, g.sy + h / 2 + 4);
+      if (g.chipVis > 0.3 && g.chipN > 0) {
+        this.pushRect(g.chipX - g.chipR - 3, g.chipY - g.chipR - 3, g.chipX + g.chipR + 3, g.chipY + g.chipR + 14);
+      }
     }
     if (this.insetL > 0) this.pushRect(-10, -10, this.insetL, this.cssH + 10);
     if (this.insetR > 0) this.pushRect(this.cssW - this.insetR, -10, this.cssW + 10, this.cssH + 10);
@@ -1606,7 +1835,8 @@ export class Wheel {
       const v = item.node;
       if (v) {
         v.labelPrio = 0;
-        if (v.alpha < 0.3 || v.leaving || v.to === 'done') {
+        // Labels only exist where they are legible: mid zoom and deeper.
+        if (v.vis < 0.3 || v.leaving || v.to === 'done' || this.gateLabel < 0.02) {
           v.labelPrio = -1;
           continue;
         }
@@ -1619,7 +1849,7 @@ export class Wheel {
         // A label lives on a ray through its ring's centre, so ownership reads
         // at a glance; outboard first, then the ring-interior side.
         const g = this.rings.get(v.ringKey);
-        const radial = Math.atan2(v.y - (g?.y ?? cy), v.x - (g?.x ?? cx));
+        const radial = Math.atan2(v.y - (g?.sy ?? pcy), v.x - (g?.sx ?? pcx));
         const stalled = v.data.stall !== null;
         const gap = v.r + (stalled ? 12 : 6);
         const candidates = [0, -0.16, 0.16, -0.33, 0.33, -0.52, 0.52];
@@ -1717,10 +1947,10 @@ export class Wheel {
         const leader = new DotBatch(this.bs);
         leader.line(v.x - ux * (v.r + 1.5), v.y - uy * (v.r + 1.5), lxC + ux * edge, lyC + uy * edge, { spacing: 4.6, size: 1.3 });
         ctx.fillStyle = PAPER_HEX;
-        ctx.globalAlpha = v.labelVis * v.alpha * this.hostDim(v.data.hostId) * 0.44 * rdim;
+        ctx.globalAlpha = v.labelVis * v.vis * this.gateLabel * this.hostDim(v.data.hostId) * 0.44 * rdim;
         leader.fill(ctx);
       }
-      ctx.globalAlpha = v.labelVis * v.alpha * this.hostDim(v.data.hostId) * rdim;
+      ctx.globalAlpha = v.labelVis * v.vis * this.gateLabel * this.hostDim(v.data.hostId) * rdim;
       ctx.drawImage(a.canvas, v.lx + (w - a.w) / 2, v.ly, a.w, a.h);
       if (b) ctx.drawImage(b.canvas, v.lx + (w - b.w) / 2, v.ly + a.h - 2, b.w, b.h);
     }

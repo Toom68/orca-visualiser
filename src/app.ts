@@ -1,5 +1,5 @@
-import { mountControls, notifyUpdate, type RecordChoice } from './controls';
-import { createRenderer, parseRecord, type Renderer } from './renderer';
+import { mountControls, notifyUpdate, type ProjectOption, type RecordChoice } from './controls';
+import { createRenderer, parseRecord, projectKeyOf, projectLabelOf, type Renderer } from './renderer';
 import { createSource } from './sources';
 import { initUpdater } from './updater';
 import type { AgentNode, CollectorCapabilities, DataMode, MachineStatus, StreamMessage, VizSource, VizState } from './shared/contract';
@@ -17,9 +17,60 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
   const params = new URLSearchParams(window.location.search);
   let record: RecordChoice | null = parseRecord(params.get('record'));
   let mode: DataMode = initialMode;
-  let pinned: string | null = null;
   let source: VizSource | null = null;
   let generation = 0;
+
+  /* ---------------------------------------------------- project filter */
+  // The filter is the user's curation of the map: which project rings exist
+  // at all. It persists across sessions — the hidden set, not the shown set,
+  // so projects appearing later show up unfiltered.
+  const FILTER_LS = 'ov:projectFilter';
+  const readFilter = (): Set<string> => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(FILTER_LS) ?? '[]') as unknown;
+      return new Set(Array.isArray(raw) ? raw.filter((k): k is string => typeof k === 'string') : []);
+    } catch {
+      return new Set();
+    }
+  };
+  let hiddenProjects = readFilter();
+  const persistFilter = (): void => {
+    try {
+      localStorage.setItem(FILTER_LS, JSON.stringify([...hiddenProjects]));
+    } catch {
+      /* storage unavailable */
+    }
+  };
+  const projectsOf = (state: VizState): ProjectOption[] => {
+    const map = new Map<string, string>();
+    for (const a of state.agents) {
+      const key = projectKeyOf(a);
+      if (!map.has(key)) map.set(key, projectLabelOf(a));
+    }
+    if (state.coordinator) {
+      const key = projectKeyOf(state.coordinator);
+      if (!map.has(key)) map.set(key, projectLabelOf(state.coordinator));
+    }
+    return [...map.entries()]
+      .map(([key, label]) => ({ key, label }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  };
+  /** Push the curation into the wheel and controls; returns the hidden count. */
+  const applyFilter = (state: VizState | null): number => {
+    const projects = state ? projectsOf(state) : [];
+    const known = new Set(projects.map((p) => p.key));
+    let pruned = false;
+    for (const key of [...hiddenProjects]) {
+      if (!known.has(key)) {
+        hiddenProjects.delete(key);
+        pruned = true;
+      }
+    }
+    if (pruned) persistFilter();
+    const hiddenCount = renderer.setProjectFilter(hiddenProjects);
+    controls.update({ projects, hiddenProjects, hiddenCount });
+    return hiddenCount;
+  };
 
   if (import.meta.env.DEV) {
     (window as unknown as { __ovNotifyUpdate: typeof notifyUpdate }).__ovNotifyUpdate = notifyUpdate;
@@ -29,6 +80,13 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
     (window as unknown as { __ovSelected: () => string | null }).__ovSelected = () => renderer.selectedId();
     (window as unknown as { __ovNodePos: () => { id: string; x: number; y: number; r: number }[] }).__ovNodePos = () =>
       renderer.nodePositions();
+    (window as unknown as { __ovCamera: () => ReturnType<Renderer['cameraState']> }).__ovCamera = () => renderer.cameraState();
+    (window as unknown as { __ovRings: () => ReturnType<Renderer['ringInfo']> }).__ovRings = () => renderer.ringInfo();
+    (window as unknown as { __ovFilter: (keys: string[]) => number }).__ovFilter = (keys) => {
+      hiddenProjects = new Set(keys);
+      persistFilter();
+      return applyFilter(latestRaw);
+    };
     (window as unknown as { __ovFocusLog: { id: string; terminal: string | null; environment: string }[] }).__ovFocusLog = [];
   }
 
@@ -106,14 +164,21 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
 
   const controls = mountControls(renderer.controlsHost, {
     mode,
-    runs: [],
-    pinnedRunId: null,
+    projects: [],
+    hiddenProjects,
+    hiddenCount: 0,
     hidden: record !== null,
     onModeChange: (next) => switchMode(next),
-    onRunChange: (runId) => {
-      pinned = runId;
-      source?.setPinnedRun(runId);
-      controls.update({ pinnedRunId: runId });
+    onProjectToggle: (key, hide) => {
+      if (hide) hiddenProjects.add(key);
+      else hiddenProjects.delete(key);
+      persistFilter();
+      applyFilter(latestRaw);
+    },
+    onProjectsReset: () => {
+      hiddenProjects.clear();
+      persistFilter();
+      applyFilter(latestRaw);
     },
     onRecord: (size) => setRecord(size),
   });
@@ -144,7 +209,7 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
       case 'snapshot':
         latestRaw = msg.state;
         refresh();
-        controls.update({ runs: msg.state.runs, pinnedRunId: pinned });
+        applyFilter(latestRaw);
         break;
       case 'events':
         renderer.pushEvents(msg.events);
@@ -228,15 +293,14 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
     refreshLifecycleView();
     source = createSource(mode, capabilities, machineStatusProvider);
     renderer.setSourceMode(source.mode);
-    source.setPinnedRun(pinned);
+    source.setPinnedRun(null);
     source.start(handle(generation));
   };
 
   const switchMode = (next: DataMode): void => {
     if (next === mode) return;
     mode = next;
-    pinned = null;
-    controls.update({ mode, pinnedRunId: null, runs: [] });
+    controls.update({ mode });
     begin();
   };
 

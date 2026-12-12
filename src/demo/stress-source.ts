@@ -34,6 +34,8 @@ export interface StressOptions {
   failSources?: SourceName[];
   /** Force the paired remote host into its unreachable window for the whole run. */
   remoteDown?: boolean;
+  /** Add a pool of idle terminals pooled across projects + unattributed ones. */
+  dense?: boolean;
 }
 
 const GB = 1024 ** 3;
@@ -192,6 +194,7 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
   const msgRate = opts.messagesPerSecond ?? 3;
   const failSources = new Set<SourceName>(opts.failSources ?? []);
   const forceRemoteDown = opts.remoteDown === true;
+  const dense = opts.dense === true;
 
   let emit: ((msg: StreamMessage) => void) | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -494,6 +497,38 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
       s.memoryBytes = Math.floor(between(0.4, 1.4) * GB);
       s.cpuPercent = between(2, 35);
       satellites.push(s);
+    }
+
+    // ?dense=1 — the user's actual reality: many idle terminals left open
+    // across several projects, plus ones whose project never resolved. The
+    // density ladder and the unattributed ring exist for exactly this mass.
+    if (dense) {
+      const DENSE: { project: string | null; count: number; state: AgentState }[] = [
+        { project: 'orca-visualiser', count: 4, state: 'idle' },
+        { project: 'ram-borrower', count: 3, state: 'idle' },
+        { project: 'project-portfolio', count: 3, state: 'done' },
+        { project: 'sensor-lab', count: 2, state: 'idle' },
+        { project: null, count: 2, state: 'idle' },
+        { project: null, count: 1, state: 'parked' },
+      ];
+      let n = 0;
+      for (const spec of DENSE) {
+        for (let i = 0; i < spec.count; i++) {
+          n++;
+          const m = MODELS[n % MODELS.length]!;
+          const s = baseNode(`t:term_dense${n}`, 'agent', m.agent, m.model, now - Math.floor(between(400000, 3200000)));
+          s.title = 'Idle terminal';
+          s.state = spec.state;
+          s.rawState = spec.state;
+          s.repo = spec.project;
+          s.project = spec.project;
+          s.terminal = `term_dense${n}`;
+          s.paneKey = `dense-tab-${n}:dense-leaf-${n}`;
+          s.memoryBytes = Math.floor(between(0.15, 0.5) * GB);
+          s.cpuPercent = 0;
+          satellites.push(s);
+        }
+      }
     }
 
     branches = [];
