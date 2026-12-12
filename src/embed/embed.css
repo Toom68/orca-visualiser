@@ -1,0 +1,105 @@
+/* Embed-edition chrome. This file is bundled into orca-visualiser-embed.css
+   after styles.css, so its rules win on equal specificity. It serves both
+   embed contexts:
+   - document mode (dist-embed/index.html, used as <iframe src>): :host never
+     matches and #app keeps its fixed full-viewport fill — this file is inert.
+   - widget mode (script-embed): the app mounts inside a shadow root on the
+     host element; :host gives the widget its box and .ov-app replaces #app. */
+
+/* The widget host: a self-sizing block. Host-page rules beat :host, so a site
+   can size the mount any way it likes — these are only the defaults. */
+:host {
+  display: block;
+  position: relative;
+  width: 100%;
+  min-height: 320px;
+  aspect-ratio: 8 / 5;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--ov-rem, 16px);
+  border-radius: 2px;
+  contain: layout;
+}
+
+/* Shadow-side mount; stands in for #app where a fixed viewport fill would be
+   meaningless — the widget sizes to its host element, not the window. */
+.ov-app {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+}
+
+/* Container-type makes cqh resolve against the embed box, so the bottom row
+   height follows the widget — a vh there would measure the host page. */
+:host,
+.ov-app,
+#app {
+  container-type: size;
+}
+.ov-app .stage,
+#app .stage {
+  --bottom-h: min(17.5rem, 30cqh);
+}
+.ov-app .stage[data-compact="1"],
+#app .stage[data-compact="1"] {
+  --bottom-h: min(13.5rem, 29cqh);
+}
+
+/* No write path exists in the embed edition — park/resume/dismiss are dead
+   controls, so the lifecycle row goes entirely (it shows anyway because the
+   shared .shell-actions display:flex beats [hidden]). */
+.ov-app .shell-actions,
+#app .shell-actions {
+  display: none;
+}
+
+/* ---------------------------------------------------------------- micro */
+/* Below the chrome's honest floor the embed drops every panel but the wheel:
+   at business-card size the rails and readouts are noise, the constellation
+   is the instrument. */
+.stage[data-micro="1"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas:
+    "top"
+    "arena";
+  gap: 0.5rem;
+  padding: 0 0.6rem 0.6rem;
+}
+.stage[data-micro="1"] .col-left,
+.stage[data-micro="1"] .col-right,
+.stage[data-micro="1"] .chart,
+.stage[data-micro="1"] .feed,
+.stage[data-micro="1"] .shell,
+.stage[data-micro="1"] .split,
+.stage[data-micro="1"] .music-host,
+.stage[data-micro="1"] .view-reset {
+  display: none;
+}
+.stage[data-micro="1"] .topbar {
+  min-height: 2.6rem;
+  gap: 0.6rem;
+  margin: 0 -0.6rem;
+  padding: 0.35rem 0.8rem;
+}
+.stage[data-micro="1"] .topstats,
+.stage[data-micro="1"] .run-title,
+.stage[data-micro="1"] .health,
+.stage[data-micro="1"] .controls-host {
+  display: none;
+}
+.stage[data-micro="1"] .brand-mark {
+  width: 1.7rem;
+  height: 1.3rem;
+}
+.stage[data-micro="1"] .brand-name {
+  font-size: 0.95rem;
+}
+.stage[data-micro="1"] .mode-badge {
+  font-size: 0.66rem;
+}

@@ -4,6 +4,7 @@ import { createSource } from './sources';
 import { initUpdater } from './updater';
 import type { AgentNode, CollectorCapabilities, DataMode, MachineStatus, StreamMessage, VizSource, VizState } from './shared/contract';
 import { mountNowPlayingStrip } from './music/strip';
+import type { DemoMusicScene } from './music/demo-source';
 import { LifecycleLedger, parkAgent, resumeAgent } from './lifecycle';
 import { confirmAction } from './renderer/confirm';
 import { createTauriBridge } from './collector/bridge-tauri';
@@ -11,11 +12,31 @@ import { agentName } from './renderer/format';
 
 export interface App {
   destroy(): void;
+  /** Frame timing stats — the embed's documented handle reaches them here. */
+  fpsStats(): ReturnType<Renderer['fpsStats']>;
 }
 
-export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?: CollectorCapabilities, machineStatusProvider?: () => MachineStatus | null): App {
+export interface AppOptions {
+  /**
+   * Embed edition: demo mode is locked, the controls island is not mounted,
+   * and nothing writes to the host page's URL, globals or bridge.
+   */
+  embed?: boolean;
+  /** Layout viewport — embed passes its mount box instead of the window. */
+  viewport?: () => { width: number; height: number };
+  /** Element that receives the design font size; embed scopes it to the mount. */
+  fontSizeHost?: HTMLElement;
+  /** Explicit demo music scene for the now-playing strip (embed: 'cycling'). */
+  musicScene?: DemoMusicScene;
+  /** Colour trial accent hue for packet streams. */
+  accent?: string;
+  /** Force the fps readout on. */
+  fps?: boolean;
+}
+
+export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?: CollectorCapabilities, machineStatusProvider?: () => MachineStatus | null, options: AppOptions = {}): App {
   const params = new URLSearchParams(window.location.search);
-  let record: RecordChoice | null = parseRecord(params.get('record'));
+  let record: RecordChoice | null = options.embed ? null : parseRecord(params.get('record'));
   let mode: DataMode = initialMode;
   let source: VizSource | null = null;
   let generation = 0;
@@ -90,12 +111,19 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
     (window as unknown as { __ovFocusLog: { id: string; terminal: string | null; environment: string }[] }).__ovFocusLog = [];
   }
 
-  const renderer: Renderer = createRenderer(root, { record, fps: params.get('fps') === '1' });
-  const musicStrip = mountNowPlayingStrip(renderer.musicHost);
+  const renderer: Renderer = createRenderer(root, {
+    record,
+    fps: params.get('fps') === '1' || options.fps === true,
+    viewport: options.viewport,
+    fontSizeHost: options.fontSizeHost,
+    debugGlobals: !options.embed,
+    accent: options.accent,
+  });
+  const musicStrip = mountNowPlayingStrip(renderer.musicHost, options.musicScene);
 
   /* -------------------------------------------------------- lifecycle */
   const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-  const lifecycleBridge = inTauri ? createTauriBridge() : null;
+  const lifecycleBridge = inTauri && !options.embed ? createTauriBridge() : null;
   let ledger = new LifecycleLedger();
   let latestRaw: VizState | null = null;
 
@@ -187,6 +215,7 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
     record = size;
     renderer.setRecord(size);
     controls.update({ hidden: size !== null });
+    if (options.embed) return; // an embed never rewrites the host page's URL
     const url = new URL(window.location.href);
     if (size) url.searchParams.set('record', size);
     else url.searchParams.delete('record');
@@ -298,7 +327,7 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
   };
 
   const switchMode = (next: DataMode): void => {
-    if (next === mode) return;
+    if (options.embed || next === mode) return;
     mode = next;
     controls.update({ mode });
     begin();
@@ -309,6 +338,7 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
   const disposeUpdater = initUpdater((update) => notifyUpdate(update));
 
   return {
+    fpsStats: () => renderer.fpsStats(),
     destroy() {
       generation += 1;
       window.removeEventListener('keydown', onKey);

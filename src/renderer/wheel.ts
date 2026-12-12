@@ -21,6 +21,13 @@ export const projectLabelOf = (node: Pick<AgentNode, 'project' | 'repo'>): strin
 
 export interface WheelOptions {
   reducedMotion: boolean;
+  /**
+   * Colour trial: when set, traveling packet streams draw in this hue instead
+   * of paper white. Message traffic is the highest-information motion on the
+   * wheel, so it is the one place a hue accent earns its keep — flat dots
+   * either way, never glow.
+   */
+  accent?: string;
 }
 
 interface Label {
@@ -229,6 +236,7 @@ export class Wheel {
   private ctx: CanvasRenderingContext2D;
   private sprites: SpriteCache;
   private reduced: boolean;
+  private readonly accent: string | null;
 
   private cssW = 0;
   private cssH = 0;
@@ -304,6 +312,7 @@ export class Wheel {
     this.ctx = canvas.getContext('2d', { alpha: true })!;
     this.sprites = sprites;
     this.reduced = opts.reducedMotion;
+    this.accent = opts.accent ?? null;
     canvas.addEventListener('pointerdown', this.onPointerDown);
     canvas.addEventListener('pointermove', this.onPointerMove);
     canvas.addEventListener('pointerup', this.onPointerUp);
@@ -879,7 +888,7 @@ export class Wheel {
       switch (ev.type) {
         case 'message_sent':
         case 'person_message':
-          if (ev.agentId && ev.targetId) this.spawnPulse(ev.agentId, ev.targetId, MESSAGE_HEX, now + delay, false);
+          if (ev.agentId && ev.targetId) this.spawnPulse(ev.agentId, ev.targetId, this.accent ?? MESSAGE_HEX, now + delay, false);
           break;
         case 'tool_call':
           if (ev.agentId) this.spawnSparks(ev.agentId, ev.toolKind ?? 'other');
@@ -919,7 +928,7 @@ export class Wheel {
       return;
     }
     b.flash = 1;
-    if (ev.agentId && this.workers.has(ev.agentId) && !this.reduced) this.spawnPulse(ev.agentId, b.id, MESSAGE_HEX, at, true);
+    if (ev.agentId && this.workers.has(ev.agentId) && !this.reduced) this.spawnPulse(ev.agentId, b.id, this.accent ?? MESSAGE_HEX, at, true);
   }
 
   private spawnPulse(fromId: string, toId: string, color: string, at: number, toBranch: boolean): void {

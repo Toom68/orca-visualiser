@@ -1,6 +1,6 @@
 import { createTauriBridge } from '../collector/bridge-tauri';
 import type { NowPlayingSnapshot, NowPlayingTransportCommand } from '../shared/contract';
-import { DemoNowPlayingSource, parseDemoMusicScene } from './demo-source';
+import { DemoNowPlayingSource, parseDemoMusicScene, type DemoMusicScene } from './demo-source';
 
 export interface NowPlayingSource {
   read(): Promise<NowPlayingSnapshot | null>;
@@ -26,10 +26,12 @@ function inTauri(): boolean {
 /**
  * The real source is the OS media session layer. ?demo-music deliberately
  * overrides it for fixture review; without that query browser demo mode has no
- * fabricated music either, so absence of the strip remains reviewable.
+ * fabricated music either, so absence of the strip remains reviewable. The
+ * embed build passes its scene explicitly rather than reading the URL — a
+ * script-embed must not react to the host page's query params.
  */
-export function createNowPlayingSource(): NowPlayingSource | null {
-  const scene = parseDemoMusicScene(new URLSearchParams(window.location.search).get('demo-music'));
+export function createNowPlayingSource(sceneOverride?: DemoMusicScene): NowPlayingSource | null {
+  const scene = sceneOverride ?? parseDemoMusicScene(new URLSearchParams(window.location.search).get('demo-music'));
   if (scene) return new DemoNowPlayingSource(scene);
   if (inTauri()) return new TauriNowPlayingSource();
   return null;

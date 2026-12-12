@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" href="data:," />
+    <title>Widget embed test — hostile host page</title>
+    <style>
+      /* Deliberately conflicting host styles: serif, light bg, aggressive
+         descendant rules that must NOT reach inside the widget shadow. */
+      html { font-size: 20px; }
+      body {
+        margin: 0;
+        background: #f2efe6;
+        color: #1c1c1c;
+        font-family: Georgia, serif;
+      }
+      h1 { color: #b00; letter-spacing: 0.2em; text-transform: lowercase; }
+      div { border: 4px dashed magenta; }
+      button { background: yellow !important; font-size: 40px !important; }
+      p { text-transform: uppercase; }
+      .wrap { max-width: 960px; margin: 24px auto; padding: 0 16px; }
+      #orca-vis { width: 100%; }
+      #orca-vis-2 { width: 500px; height: 400px; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <h1>Host page — light theme, serif, magenta divs</h1>
+      <p>Widget below must render dark and unaffected.</p>
+      <div id="orca-vis"></div>
+      <p>Second widget, 500×400, color trial:</p>
+      <div id="orca-vis-2" data-orca-vis data-color="trial"></div>
+      <p>After widgets.</p>
+    </div>
+    <script src="./orca-visualiser-embed.js"></script>
+  </body>
+</html>

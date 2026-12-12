@@ -1,7 +1,7 @@
 import type { NowPlayingSnapshot, NowPlayingTransportCommand } from '../shared/contract';
 import { dotMatrixTextSprite } from '../renderer/dither';
 import { renderCmykArtwork, renderCmykNoArtworkPlate } from './cmyk';
-import type { DemoNowPlayingSnapshot } from './demo-source';
+import type { DemoMusicScene, DemoNowPlayingSnapshot } from './demo-source';
 import { createNowPlayingSource, type NowPlayingSource } from './source';
 
 export interface NowPlayingStripHandle {
@@ -52,8 +52,8 @@ function fitDotCanvas(text: string, maxWidth: number, color: string): HTMLCanvas
   return dotMatrixTextSprite(`${text.slice(0, lo)}…`, color, 1);
 }
 
-export function mountNowPlayingStrip(host: HTMLElement): NowPlayingStripHandle {
-  const source = createNowPlayingSource();
+export function mountNowPlayingStrip(host: HTMLElement, sceneOverride?: DemoMusicScene): NowPlayingStripHandle {
+  const source = createNowPlayingSource(sceneOverride);
   if (!source) return { destroy() {} };
   return mountWithSource(host, source);
 }

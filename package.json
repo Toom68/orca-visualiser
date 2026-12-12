@@ -10,6 +10,7 @@
     "dev": "vite",
     "start": "tauri dev",
     "build": "tsc --noEmit && vite build",
+    "build:embed": "vite build --config vite.embed.config.ts",
     "tauri": "tauri",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

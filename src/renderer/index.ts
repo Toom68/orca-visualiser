@@ -20,11 +20,29 @@ export type RecordSize = '1920x1080' | '1080x1920';
 export interface RendererOptions {
   record: RecordSize | null;
   fps: boolean;
+  /**
+   * Viewport the stage lays out against — defaults to the window. The embed
+   * build passes its mount container so the instrument sizes to the embed box
+   * instead of the host page.
+   */
+  viewport?: () => { width: number; height: number };
+  /**
+   * Element that receives the design font size (rem base + --ov-rem). Defaults
+   * to the document root; the embed build passes a scoped element so a host
+   * page's root font size is never touched.
+   */
+  fontSizeHost?: HTMLElement;
+  /** Registers window.__ovFps — dev/test seam, off in the embed build. */
+  debugGlobals?: boolean;
+  /** Trial accent hue for packet streams; absent keeps pulses paper white. */
+  accent?: string;
 }
 
 export interface Renderer {
   readonly controlsHost: HTMLElement;
   readonly musicHost: HTMLElement;
+  /** Frame timing stats — also reachable as __ovFps.stats() outside embed builds. */
+  fpsStats(): FpsStats;
   /** Selection is reported outward so the app can start the shell source. */
   onAgentSelect: ((id: string | null) => void) | null;
   /** Double-click on a node asks the app to focus that agent (e.g. its Orca terminal). */
@@ -81,12 +99,13 @@ export function parseRecord(value: string | null): RecordSize | null {
 export function createRenderer(root: HTMLElement, options: RendererOptions): Renderer {
   const refs: StageRefs = buildStage(root);
   const html = document.documentElement;
+  const fontHost = options.fontSizeHost ?? html;
   const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
   const forceReduced = new URLSearchParams(window.location.search).get('motion') === 'reduced';
   const reduced = (): boolean => forceReduced || reducedQuery.matches;
 
   const sprites = new SpriteCache();
-  const wheel = new Wheel(refs.canvas, sprites, { reducedMotion: reduced() });
+  const wheel = new Wheel(refs.canvas, sprites, { reducedMotion: reduced(), accent: options.accent });
   if (import.meta.env.DEV) (window as unknown as { __ovWheel: Wheel }).__ovWheel = wheel;
   const chart = new RamChart(refs.chartCanvas, reduced);
   const hud = new Hud(refs, reduced);
@@ -136,12 +155,22 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
     sampleWorst = 0;
     sampleStart = performance.now();
   };
-  (window as unknown as { __ovFps: { stats: () => FpsStats; reset: () => void } }).__ovFps = { stats: fpsStats, reset: fpsReset };
+  if (options.debugGlobals !== false) {
+    (window as unknown as { __ovFps: { stats: () => FpsStats; reset: () => void } }).__ovFps = { stats: fpsStats, reset: fpsReset };
+  }
 
   /* -------------------------------------------------------------- layout */
+  // The design sizes through the root font size; `rem` in the bundle maps onto
+  // --ov-rem so the embed build can scale inside a scoped host without
+  // touching the page's documentElement.
+  const setRootSize = (px: string): void => {
+    fontHost.style.fontSize = px;
+    fontHost.style.setProperty('--ov-rem', px);
+  };
   const apply = (): void => {
-    const W = window.innerWidth;
-    const H = window.innerHeight;
+    const box = options.viewport?.();
+    const W = box?.width ?? window.innerWidth;
+    const H = box?.height ?? window.innerHeight;
     const dpr = window.devicePixelRatio || 1;
     let layout: 'landscape' | 'portrait';
     let scale = 1;
@@ -150,23 +179,27 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
       const [dw, dh] = DESIGN[record];
       layout = dw < dh ? 'portrait' : 'landscape';
       scale = Math.min(W / dw, H / dh);
-      html.style.fontSize = layout === 'portrait' ? '20px' : '16px';
+      setRootSize(layout === 'portrait' ? '20px' : '16px');
       stage.style.width = `${dw}px`;
       stage.style.height = `${dh}px`;
       stage.style.transform = `translate(${(W - dw * scale) / 2}px, ${(H - dh * scale) / 2}px) scale(${scale})`;
     } else {
       layout = W / H < 0.78 ? 'portrait' : 'landscape';
       const unit = layout === 'portrait' ? Math.min(W / 1080, H / 1920) : Math.min(W / 1920, H / 1080);
-      html.style.fontSize = `${Math.min(38, Math.max(12.8, (layout === 'portrait' ? 20 : 16) * unit))}px`;
+      setRootSize(`${Math.min(38, Math.max(12.8, (layout === 'portrait' ? 20 : 16) * unit))}px`);
       stage.style.width = '';
       stage.style.height = '';
       stage.style.transform = '';
     }
     stage.dataset.layout = layout;
-    stage.dataset.narrow = !record && W / (parseFloat(html.style.fontSize) || 16) < 114 ? '1' : '0';
+    stage.dataset.narrow = !record && W / (parseFloat(fontHost.style.fontSize) || 16) < 114 ? '1' : '0';
     stage.dataset.compact = !record && layout === 'landscape' && (W < 1200 || H < 800) ? '1' : '0';
+    // Below the chrome's honest floor the embed drops every panel but the
+    // wheel: at that size rails and readouts are noise, the constellation is
+    // the instrument.
+    stage.dataset.micro = !record && (W < 620 || H < 430) ? '1' : '0';
     stage.dataset.record = record ? '1' : '0';
-    html.dataset.record = record ? '1' : '0';
+    fontHost.dataset.record = record ? '1' : '0';
     syncCanvases(dpr * scale);
   };
 
@@ -176,8 +209,12 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
     const ch = ww.clientHeight;
     if (cw > 0 && ch > 0) {
       const landscape = refs.stage.dataset.layout === 'landscape';
-      const insetL = landscape ? refs.colLeft.offsetWidth + refs.colLeft.offsetLeft - ww.offsetLeft + 8 : 0;
-      const insetR = landscape ? ww.offsetLeft + cw - refs.colRight.offsetLeft + 8 : 0;
+      // Rails hidden by the micro layout collapse to offsetLeft 0 — read them
+      // only while they actually lay out, else the "inset" becomes huge.
+      const colL = landscape && refs.colLeft.offsetParent !== null ? refs.colLeft : null;
+      const colR = landscape && refs.colRight.offsetParent !== null ? refs.colRight : null;
+      const insetL = colL ? colL.offsetWidth + colL.offsetLeft - ww.offsetLeft + 8 : 0;
+      const insetR = colR ? ww.offsetLeft + cw - colR.offsetLeft + 8 : 0;
       wheel.resize(cw, ch, cw * backingScale, ch * backingScale, Math.max(0, insetL), Math.max(0, insetR));
     }
     const body = refs.chartCanvas.parentElement!;
@@ -194,6 +231,9 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
   const ro = new ResizeObserver(() => {
     if (!destroyed) apply();
   });
+  // The mount root itself: in the embed build the container — not the window —
+  // is the viewport, so its resizes must re-run layout.
+  ro.observe(root);
   ro.observe(refs.wheelWrap);
   ro.observe(refs.chartCanvas.parentElement!);
   ro.observe(refs.feedClip);
@@ -339,6 +379,7 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
   const api: Renderer = {
     controlsHost: refs.controlsHost,
     musicHost: refs.musicHost,
+    fpsStats,
     onAgentSelect: null,
     onAgentFocus: null,
     onLifecycleAction: null,
