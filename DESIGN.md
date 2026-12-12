@@ -76,9 +76,12 @@ inherit hue. Mode badge: live = muted green dot, demo/stress = muted amber dot
 
 - Background: flat `--bg`. No radial wash behind the hub. No plankton/particles.
 - Orbit rings: 1px hairlines `rgba(255,255,255,0.05)`–`0.1`. Tick marks dimmer still.
-- Hub: flat disc one tonal step above bg, crisp 1px rim `--line-strong`, orca mark
-  flat paper white. No halo, no rotating dashed glow rings; if rotation is wanted for
-  life, use a single thin hairline arc segment traveling the rim at low opacity.
+- Hub: the hub is the orchestrator node itself, not a decorative recess or brand
+  mark. It uses the same dot-density-as-data construction as ring nodes, scaled up
+  for its exchange-point role. The orchestrator monogram owns the node; run/task
+  context is smaller and subordinated. If no orchestrator agent is identifiable,
+  the hub degrades to a sparse unknown-state node with honest absence copy — never
+  an invented glyph or placeholder agent. No halo, no rotating dashed glow rings.
 - Agent nodes: flat discs, `--bg-2` fill, 1px rims. Working = bright rim
   (`rgba(230,228,223,0.9)`); idle/done dim. Terminal/attention states get one small
   colored mark at the node edge — nothing more.
@@ -129,9 +132,12 @@ textured after:
 - **Agent nodes**: halftone discs constructed of dots. **Density is data**: working
   nodes render dense and bright, idle nodes sparse and dim, done/dormant sparser
   still. The dither pattern encodes liveness — instrumentation, not decoration.
-- **The hub orca mark and any brand marks**: halftone plates, like the onboarding
-  artwork — never smooth-shaded.
+- **Brand marks outside the wheel** (for example onboarding artwork): halftone
+  plates, never smooth-shaded. The wheel hub itself is reserved for the
+  orchestrator node, not the Orca mark.
 - **Message lines**: dotted streams; the traveling pulse is a small cluster of dots.
+  Streams involving the run orchestrator visibly meet the edge of the hub node —
+  not an abstract center point or decorative ring.
 - **Branch arcs**: dotted arcs; +/- diff ticks stay muted green/red dots.
 - **Hub recess and tonal steps**: Bayer transition bands as before.
 

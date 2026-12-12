@@ -4,6 +4,8 @@ import { TAU, angleDelta, clamp, damp, easeInOutCubic, easeOutBack, easeOutCubic
 import { mono, ui } from './fonts';
 import { ADDED_HEX, DIM_HEX, FAINT_HEX, PAPER_HEX, REMOVED_HEX, STALL_HEX, STATE_HEX, TOOL_HEX } from './palette';
 import { formatLines, modelLabel, monogram, taskLabel, truncate } from './format';
+import { orchestratorHubModel, hubNodeRadius } from './hub';
+import { densityForState, visibilityForState } from './state-visuals';
 import { SpriteCache, type TextSprite } from './sprites';
 
 export interface WheelOptions {
@@ -117,28 +119,6 @@ const LINE_STRONG = 'rgba(255,255,255,0.14)';
 const FIN_PATH = 'M3 20 C 9 18, 14 10, 17.6 2.6 C 18.8 10, 22.4 16, 29 20 Z';
 
 
-const densityForState = (state: AgentState): number => {
-  switch (state) {
-    case 'working': return 0.96;
-    case 'waiting': return 0.58;
-    case 'idle': return 0.3;
-    case 'failed': return 0.2;
-    case 'done': return 0.045;
-    default: return 0.12;
-  }
-};
-
-const visibilityForState = (state: AgentState): number => {
-  switch (state) {
-    case 'working': return 1;
-    case 'waiting': return 0.72;
-    case 'idle': return 0.42;
-    case 'failed': return 0.34;
-    case 'done': return 0.15;
-    default: return 0.22;
-  }
-};
-
 const STATE_PATTERNS: Partial<Record<AgentState, readonly string[]>> = {
   done: [
     '....#',
@@ -204,6 +184,7 @@ export class Wheel {
   private hubAppear = 0;
   private hubFlash = 0;
   private hubState: AgentState = 'unknown';
+  private hubDensity = densityForState('unknown');
   private hubLabel: Label = { a: null, b: null, c: null, d: null, epoch: 0 };
   private hubKey = '';
 
@@ -273,6 +254,9 @@ export class Wheel {
     this.state = null;
     this.firstState = true;
     this.hubAppear = 0;
+    this.hubFlash = 0;
+    this.hubState = 'unknown';
+    this.hubDensity = densityForState('unknown');
     this.hubKey = '';
     for (const p of this.pulses) p.active = false;
     for (const s of this.sparks) s.active = false;
@@ -391,10 +375,10 @@ export class Wheel {
     this.stats.agents = agents.length;
     this.stats.branches = state.branches.length;
 
-    const hubState: AgentState = state.coordinator?.state ?? 'unknown';
+    const hubState: AgentState = orchestratorHubModel(state.run, state.coordinator).state;
     if (hubState !== this.hubState) this.hubFlash = 1;
     this.hubState = hubState;
-    const key = `${state.run?.id ?? ''}|${state.run?.objective ?? ''}|${state.coordinator?.model ?? ''}`;
+    const key = `${state.run?.id ?? ''}|${state.run?.objective ?? ''}|${state.coordinator?.id ?? ''}|${state.coordinator?.agent ?? ''}|${state.coordinator?.model ?? ''}|${state.coordinator?.title ?? ''}|${state.coordinator?.currentTaskTitle ?? ''}|${state.coordinator?.devinSessionId ?? ''}`;
     if (key !== this.hubKey) {
       this.hubKey = key;
       this.hubLabel.epoch = 0;
@@ -689,6 +673,8 @@ export class Wheel {
     const nS = this.satelliteOrder.length;
     this.hubAppear = Math.min(1, this.hubAppear + dt * 1.6);
     this.hubFlash = Math.max(0, this.hubFlash - dt * 1.5);
+    const hubTargetDensity = densityForState(this.hubState);
+    this.hubDensity = this.reduced ? hubTargetDensity : damp(this.hubDensity, hubTargetDensity, 4.5, dt);
     const settle = (v: NodeView, index: number, count: number, ringR: number): void => {
       if (v.delay > 0) {
         v.delay -= dt;
@@ -850,7 +836,7 @@ export class Wheel {
   private drawLinks(ctx: CanvasRenderingContext2D): void {
     const cx = this.cx;
     const cy = this.cy;
-    const hubEdge = this.hubR + 6;
+    const hubEdge = hubNodeRadius(this.hubR, this.hubAppear) + 3;
     const batches = new Map<string, { batch: DotBatch; alpha: number }>();
     const batchFor = (alpha: number, spacing: number, size: number): DotBatch => {
       const alphaKey = Math.max(1, Math.round(alpha * 50));
@@ -953,7 +939,7 @@ export class Wheel {
     if (alpha <= 0.01 || state === 'working') return;
     const pattern = STATE_PATTERNS[state];
     if (!pattern) return;
-    const unit = clamp(r * 0.13, 1.45, 2.15);
+    const unit = clamp(r * 0.13, 1.45, r > 45 ? 3.0 : 2.15);
     const cols = pattern[0]?.length ?? 5;
     const rows = pattern.length;
     const width = (cols - 1) * unit;
@@ -995,23 +981,27 @@ export class Wheel {
   private drawHub(ctx: CanvasRenderingContext2D, t: number): void {
     const { cx, cy, hubR } = this;
     const coord = this.state?.coordinator ?? null;
-    const idle = !coord;
+    const model = orchestratorHubModel(this.state?.run ?? null, coord);
     const appear = easeOutCubic(this.hubAppear);
     const sec = t / 1000;
-    const R = hubR * (0.84 + 0.16 * appear);
+    const R = hubNodeRadius(hubR, this.hubAppear);
 
-    const plate = this.sprites.halftoneHub(R, PAPER_HEX);
-    ctx.globalAlpha = appear * (idle ? 0.38 : 0.74);
-    ctx.drawImage(plate.canvas, cx - plate.w / 2, cy - plate.h / 2, plate.w, plate.h);
+    // The hub is not a decorative recess with a brand mark inside it: the whole
+    // disc is the orchestrator node, constructed from the same density-as-data
+    // halftone language as every ring node, scaled up for its exchange role.
+    const disc = this.sprites.halftoneDisc(R, this.hubDensity, PAPER_HEX);
+    const baseVisibility = model.identified ? model.visibility * 0.9 : model.visibility;
+    ctx.globalAlpha = appear * Math.min(1, baseVisibility + this.hubFlash * 0.28);
+    ctx.drawImage(disc.canvas, cx - disc.w / 2, cy - disc.h / 2, disc.w, disc.h);
 
-    if (!idle) {
-      const scan = new DotBatch(this.bs);
-      const sa = this.reduced ? -Math.PI / 2 : sec * 0.55;
-      scan.arc(cx, cy, R - 6, sa, sa + 0.68, { spacing: 3.4, size: 2.05 });
-      ctx.fillStyle = PAPER_HEX;
-      ctx.globalAlpha = appear * 0.58;
-      scan.fill(ctx);
+    const scanActive = model.identified && !this.reduced && (model.state === 'working' || model.state === 'waiting') && R > 5;
+    if (scanActive) {
+      const scanPhase = (((sec / (model.state === 'working' ? 2.9 : 4.4)) % 1) + 1) % 1;
+      const scan = this.sprites.scanlineDisc(R, scanPhase, model.state === 'waiting');
+      ctx.globalAlpha = appear * (model.state === 'working' ? 0.24 : 0.15);
+      ctx.drawImage(scan.canvas, cx - scan.w / 2, cy - scan.h / 2, scan.w, scan.h);
     }
+
     if (this.hubFlash > 0.02) {
       const flash = new DotBatch(this.bs);
       flash.arc(cx, cy, R + 2, 0, TAU, { spacing: 3.5, size: 2.1, closed: true });
@@ -1020,48 +1010,67 @@ export class Wheel {
       flash.fill(ctx);
     }
 
-    const fin = this.sprites.halftoneFin(Math.max(28, R * 0.34), PAPER_HEX);
-    ctx.globalAlpha = appear * (idle ? 0.34 : 0.86);
-    ctx.drawImage(fin.canvas, cx - fin.w / 2, cy - R * 0.55, fin.w, fin.h);
-
-    this.drawHubText(ctx, R, idle, appear);
+    this.drawStateMark(ctx, cx, cy, R, model.state, appear * (model.identified ? 1 : 0.72));
+    this.drawHubText(ctx, R, model, appear);
     ctx.globalAlpha = 1;
   }
 
-  private drawHubText(ctx: CanvasRenderingContext2D, R: number, idle: boolean, appear: number): void {
+  private drawHubText(ctx: CanvasRenderingContext2D, R: number, model: ReturnType<typeof orchestratorHubModel>, appear: number): void {
     const hl = this.hubLabel;
     if (hl.epoch !== this.epoch) {
-      const fs = clamp(Math.round(R * 0.135), 9, 16);
-      const w = R * 1.62;
+      const textW = R * 1.48;
+      const objectiveFs = clamp(Math.round(R * 0.115), 8, 13);
+      const modelFs = clamp(Math.round(R * 0.105), 8, 11);
+      const monoFs = clamp(Math.round(R * 0.48), 20, 38);
       const run = this.state?.run ?? null;
       const coord = this.state?.coordinator ?? null;
-      if (idle) {
-        hl.a = this.sprites.text('Waiting for an Orca run', { font: ui(550, fs), color: DIM_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: w, maxLines: 3 });
+      hl.d = null;
+      if (!model.identified) {
+        hl.a = this.sprites.text(model.absentTitle ?? 'Orchestrator not identified', { font: ui(550, objectiveFs + 1), color: DIM_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: textW, maxLines: 3 });
         hl.b = null;
-        hl.c = null;
-      } else {
-        hl.a = this.sprites.text(run?.objective ?? coord?.title ?? 'Coordinator', { font: ui(600, fs), color: PAPER_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: w, maxLines: 2 });
-        hl.b = coord?.model ? this.sprites.text(coord.model, { font: ui(500, Math.max(8, Math.round(fs * 0.7))), color: DIM_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: w }) : null;
-        hl.c = run ? this.sprites.text(run.id, { font: mono(500, Math.max(8, Math.round(fs * 0.62))), color: FAINT_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: w }) : null;
+        hl.c = run ? this.sprites.text(run.id, { font: mono(500, Math.max(8, Math.round(objectiveFs * 0.72))), color: FAINT_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: textW }) : null;
+      } else if (coord) {
+        hl.d = model.monogram ? this.sprites.text(model.monogram, { font: ui(700, monoFs), color: PAPER_HEX, plate: true, plateColor: '#0e0f10', align: 'center' }) : null;
+        hl.b = this.sprites.text(modelLabel(coord), { font: ui(550, modelFs), color: DIM_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: textW });
+        const objective = run?.objective ?? taskLabel(coord);
+        hl.a = objective ? this.sprites.text(objective, { font: ui(550, objectiveFs), color: PAPER_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: textW, maxLines: 2 }) : null;
+        hl.c = run ? this.sprites.text(run.id, { font: mono(500, Math.max(8, Math.round(objectiveFs * 0.72))), color: FAINT_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: textW }) : null;
       }
       hl.epoch = this.epoch;
     }
+
     const { cx, cy } = this;
     ctx.globalAlpha = appear;
-    const a = hl.a;
-    const showC = hl.c && R > 52;
-    const total = (a?.h ?? 0) + (hl.b?.h ?? 0) + (showC ? hl.c!.h : 0);
-    let y = cy + R * 0.18 - total / 2;
-    if (a) {
-      ctx.drawImage(a.canvas, cx - a.w / 2, y, a.w, a.h);
-      y += a.h;
+    if (hl.d) {
+      const monoY = cy - R * 0.24 - hl.d.h / 2;
+      ctx.drawImage(hl.d.canvas, cx - hl.d.w / 2, monoY, hl.d.w, hl.d.h);
     }
+
+    const showC = hl.c && R > 52;
+    if (!model.identified) {
+      const total = (hl.a?.h ?? 0) + (showC ? hl.c!.h + 2 : 0);
+      let y = cy - total / 2 + R * 0.03;
+      if (hl.a) {
+        ctx.drawImage(hl.a.canvas, cx - hl.a.w / 2, y, hl.a.w, hl.a.h);
+        y += hl.a.h + 2;
+      }
+      if (showC) ctx.drawImage(hl.c!.canvas, cx - hl.c!.w / 2, y, hl.c!.w, hl.c!.h);
+      return;
+    }
+
+    // Identity owns the upper centre; the run objective and id are deliberately
+    // smaller and lower, context subordinated to the orchestrator node itself.
+    let y = cy + R * 0.015;
     if (hl.b) {
-      ctx.drawImage(hl.b.canvas, cx - hl.b.w / 2, y + 1, hl.b.w, hl.b.h);
-      y += hl.b.h;
+      ctx.drawImage(hl.b.canvas, cx - hl.b.w / 2, y, hl.b.w, hl.b.h);
+      y += hl.b.h + 2;
+    }
+    if (hl.a) {
+      ctx.drawImage(hl.a.canvas, cx - hl.a.w / 2, y, hl.a.w, hl.a.h);
+      y += hl.a.h + 1;
     }
     if (showC) {
-      ctx.drawImage(hl.c!.canvas, cx - hl.c!.w / 2, y + 1, hl.c!.w, hl.c!.h);
+      ctx.drawImage(hl.c!.canvas, cx - hl.c!.w / 2, y, hl.c!.w, hl.c!.h);
     }
   }
 
@@ -1075,7 +1084,7 @@ export class Wheel {
     if (c && id === c.id) {
       out.x = this.cx;
       out.y = this.cy;
-      return this.hubR + 8;
+      return hubNodeRadius(this.hubR, this.hubAppear) + 3;
     }
     const w = this.workers.get(id) ?? this.satellites.get(id);
     if (w) {
