@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -21,8 +22,14 @@ pub enum SourceRequest {
     Inbox { run_id: String, limit: i64 },
     WorkerShow { dispatch_id: String },
     DispatchShow { task_id: String },
-    Terminals,
-    TerminalRead { terminal: String, cursor: Option<u64>, limit: Option<i64> },
+    Terminals { environment: Option<String> },
+    Environments,
+    TerminalRead {
+        terminal: String,
+        cursor: Option<u64>,
+        limit: Option<i64>,
+        environment: Option<String>,
+    },
     Memory,
     DevinModels,
     GitStats { worktree_path: String },
@@ -136,65 +143,127 @@ pub fn valid_worktree_path(value: &str) -> bool {
             .all(|component| !matches!(component, Component::ParentDir))
 }
 
+/// An `--environment` selector is an env id (uuid) or a saved display name.
+/// It is passed verbatim as one argv word, never through a shell, so the
+/// check exists to reject empty and control-character input only.
+pub(crate) fn valid_environment_selector(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ' ' | ':'))
+}
+
 pub fn validate_request(req: &SourceRequest) -> bool {
     match req {
         SourceRequest::Workers { run_id } | SourceRequest::Tasks { run_id } => valid_run_id(run_id),
         SourceRequest::Inbox { run_id, limit } => valid_run_id(run_id) && (1..=200).contains(limit),
         SourceRequest::WorkerShow { dispatch_id } => valid_dispatch_id(dispatch_id),
         SourceRequest::DispatchShow { task_id } => valid_task_id(task_id),
-        SourceRequest::TerminalRead { terminal, limit, .. } => {
-            valid_terminal_id(terminal) && limit.map_or(true, |n| (1..=1000).contains(&n))
+        SourceRequest::Terminals { environment } => environment
+            .as_deref()
+            .map_or(true, valid_environment_selector),
+        SourceRequest::TerminalRead {
+            terminal,
+            limit,
+            environment,
+            ..
+        } => {
+            valid_terminal_id(terminal)
+                && limit.map_or(true, |n| (1..=1000).contains(&n))
+                && environment
+                    .as_deref()
+                    .map_or(true, valid_environment_selector)
         }
         SourceRequest::GitStats { worktree_path } => valid_worktree_path(worktree_path),
         _ => true,
     }
 }
 
-pub fn orca_argv(req: &SourceRequest) -> Option<Vec<String>> {
-    let base = |words: &[&str]| {
-        let mut argv = vec!["orca".to_string()];
-        argv.extend(words.iter().map(|word| (*word).to_string()));
-        argv.push("--environment".to_string());
-        argv.push("local".to_string());
-        argv
-    };
+fn orca_base(words: &[&str]) -> Vec<String> {
+    let mut argv = vec!["orca".to_string()];
+    argv.extend(words.iter().map(|word| (*word).to_string()));
+    argv.push("--environment".to_string());
+    argv.push("local".to_string());
+    argv
+}
 
+/// (extended, plain) argv for `worker-show`. `--full` returns the complete
+/// record — assignee handle, provider kind/model, embedded terminal row —
+/// which the concise view dropped in newer Orca builds. Older builds may not
+/// know the flag, so the plain form rides along as the fallback.
+fn worker_show_argvs(dispatch_id: &str) -> (Vec<String>, Vec<String>) {
+    let mut argv = orca_base(&["orchestration", "worker-show"]);
+    argv.push("--dispatch".to_string());
+    argv.push(dispatch_id.to_string());
+    let plain = with_json(argv.clone());
+    argv.push("--full".to_string());
+    (with_json(argv), plain)
+}
+
+/// (extended, plain) argv for `worker-list`. `--include-remote` folds in
+/// connected-server worker observations so remote dispatches surface at all.
+fn worker_list_argvs(run_id: &str) -> (Vec<String>, Vec<String>) {
+    let argv = with_run(orca_base(&["orchestration", "worker-list"]), run_id);
+    let plain = with_json(argv.clone());
+    let mut extended = argv;
+    extended.push("--include-remote".to_string());
+    (with_json(extended), plain)
+}
+
+pub fn orca_argv(req: &SourceRequest) -> Option<Vec<String>> {
     match req {
-        SourceRequest::Agents => Some(with_json(base(&["agent", "list"]))),
-        SourceRequest::Runs => Some(with_json(base(&["orchestration", "run-list"]))),
-        SourceRequest::Workers { run_id } => Some(with_json(with_run(
-            base(&["orchestration", "worker-list"]),
-            run_id,
-        ))),
+        SourceRequest::Agents => Some(with_json(orca_base(&["agent", "list"]))),
+        SourceRequest::Runs => Some(with_json(orca_base(&["orchestration", "run-list"]))),
+        SourceRequest::Workers { run_id } => Some(worker_list_argvs(run_id).0),
         SourceRequest::Tasks { run_id } => Some(with_json(with_run(
-            base(&["orchestration", "task-list"]),
+            orca_base(&["orchestration", "task-list"]),
             run_id,
         ))),
         SourceRequest::Inbox { run_id, limit } => {
-            let mut argv = with_run(base(&["orchestration", "inbox"]), run_id);
+            let mut argv = with_run(orca_base(&["orchestration", "inbox"]), run_id);
             argv.push("--limit".to_string());
             argv.push(limit.to_string());
             Some(with_json(argv))
         }
-        SourceRequest::WorkerShow { dispatch_id } => {
-            let mut argv = base(&["orchestration", "worker-show"]);
-            argv.push("--dispatch".to_string());
-            argv.push(dispatch_id.clone());
-            Some(with_json(argv))
-        }
+        SourceRequest::WorkerShow { dispatch_id } => Some(worker_show_argvs(dispatch_id).0),
         SourceRequest::DispatchShow { task_id } => {
-            let mut argv = base(&["orchestration", "dispatch-show"]);
+            let mut argv = orca_base(&["orchestration", "dispatch-show"]);
             argv.push("--task".to_string());
             argv.push(task_id.clone());
             Some(with_json(argv))
         }
-        SourceRequest::Terminals => Some(with_json(base(&["terminal", "list"]))),
+        SourceRequest::Terminals { environment } => {
+            let mut argv = vec!["orca".to_string(), "terminal".to_string(), "list".to_string()];
+            argv.push("--environment".to_string());
+            argv.push(
+                environment
+                    .clone()
+                    .unwrap_or_else(|| "local".to_string()),
+            );
+            Some(with_json(argv))
+        }
+        // `environment list` answers from the local pairing store and rejects
+        // --environment/--pairing-code outright, so it gets no base flags.
+        SourceRequest::Environments => Some(vec![
+            "orca".to_string(),
+            "environment".to_string(),
+            "list".to_string(),
+            "--json".to_string(),
+        ]),
         SourceRequest::TerminalRead {
             terminal,
             cursor,
             limit,
+            environment,
         } => {
-            let mut argv = base(&["terminal", "read"]);
+            let mut argv = vec!["orca".to_string(), "terminal".to_string(), "read".to_string()];
+            argv.push("--environment".to_string());
+            argv.push(
+                environment
+                    .clone()
+                    .unwrap_or_else(|| "local".to_string()),
+            );
             argv.push("--terminal".to_string());
             argv.push(terminal.clone());
             if let Some(cursor) = cursor {
@@ -205,7 +274,7 @@ pub fn orca_argv(req: &SourceRequest) -> Option<Vec<String>> {
             argv.push(limit.unwrap_or(160).to_string());
             Some(with_json(argv))
         }
-        SourceRequest::Memory => Some(with_json(base(&["diagnostics", "memory"]))),
+        SourceRequest::Memory => Some(with_json(orca_base(&["diagnostics", "memory"]))),
         _ => None,
     }
 }
@@ -236,6 +305,7 @@ pub fn orca_command_words() -> Vec<Vec<&'static str>> {
         vec!["orchestration", "worker-show"],
         vec!["orchestration", "dispatch-show"],
         vec!["terminal", "list"],
+        vec!["environment", "list"],
         vec!["terminal", "read"],
         vec!["diagnostics", "memory"],
     ]
@@ -254,6 +324,39 @@ pub(crate) fn run_executable(kind: Executable, args: &[String]) -> Result<super:
             run_process(&second_path, args)
         }
     }
+}
+
+// Flag support verdicts: 0 = untested, 1 = supported, 2 = unsupported. Orca
+// CLI versions differ on whether `worker-show --full` and
+// `worker-list --include-remote` exist, so each is probed once and cached.
+static WORKER_SHOW_FULL: AtomicU8 = AtomicU8::new(0);
+static WORKER_LIST_REMOTE: AtomicU8 = AtomicU8::new(0);
+
+/// Runs the flag-augmented argv first; when it exits non-zero the plain form
+/// is retried and its answer returned, so a request-level failure (unknown
+/// dispatch, missing run) still surfaces its own error rather than the flag
+/// rejection. A proven-unsupported flag is not probed again.
+fn run_orca_flag_fallback(
+    cache: &AtomicU8,
+    args_full: &[String],
+    args_plain: &[String],
+) -> Result<super::run::ProcessOutput, String> {
+    if cache.load(Ordering::Relaxed) != 2 {
+        if let Ok(full) = run_executable(Executable::Orca, args_full) {
+            if full.exit_code == Some(0) {
+                cache.store(1, Ordering::Relaxed);
+                return Ok(full);
+            }
+            if let Ok(plain) = run_executable(Executable::Orca, args_plain) {
+                if plain.exit_code == Some(0) {
+                    cache.store(2, Ordering::Relaxed);
+                }
+                return Ok(plain);
+            }
+            return Ok(full);
+        }
+    }
+    run_executable(Executable::Orca, args_plain)
 }
 
 fn process_to_result(
@@ -439,6 +542,24 @@ pub fn read_source_sync(req: SourceRequest) -> SourceResult {
             started,
             run_executable(Executable::Devin, &devin_models_argv()),
         ),
+        SourceRequest::WorkerShow { dispatch_id } => {
+            let (mut full, mut plain) = worker_show_argvs(dispatch_id);
+            full.remove(0);
+            plain.remove(0);
+            process_to_result(
+                started,
+                run_orca_flag_fallback(&WORKER_SHOW_FULL, &full, &plain),
+            )
+        }
+        SourceRequest::Workers { run_id } => {
+            let (mut extended, mut plain) = worker_list_argvs(run_id);
+            extended.remove(0);
+            plain.remove(0);
+            process_to_result(
+                started,
+                run_orca_flag_fallback(&WORKER_LIST_REMOTE, &extended, &plain),
+            )
+        }
         _ => match orca_argv(&req) {
             Some(mut argv) => {
                 argv.remove(0);
@@ -493,6 +614,7 @@ mod tests {
                 "local",
                 "--run",
                 "run_0123456789ab",
+                "--include-remote",
                 "--json"
             ]
         );
@@ -538,6 +660,7 @@ mod tests {
                 "local",
                 "--dispatch",
                 "ctx_0123456789ab",
+                "--full",
                 "--json"
             ]
         );
@@ -556,14 +679,32 @@ mod tests {
             ]
         );
         assert_eq!(
-            argv_strings(SourceRequest::Terminals),
+            argv_strings(SourceRequest::Terminals { environment: None }),
             ["terminal", "list", "--environment", "local", "--json"]
+        );
+        assert_eq!(
+            argv_strings(SourceRequest::Terminals {
+                environment: Some("downstairs".into())
+            }),
+            [
+                "terminal",
+                "list",
+                "--environment",
+                "downstairs",
+                "--json"
+            ]
+        );
+        // `environment list` rejects --environment, so it must not carry it.
+        assert_eq!(
+            argv_strings(SourceRequest::Environments),
+            ["environment", "list", "--json"]
         );
         assert_eq!(
             argv_strings(SourceRequest::TerminalRead {
                 terminal: "term_9674b79d-3b00-4f7f-82b5-c803b0b89ffb".into(),
                 cursor: Some(42),
                 limit: Some(200),
+                environment: None,
             }),
             [
                 "terminal",
@@ -618,6 +759,7 @@ mod tests {
                 vec!["orchestration", "worker-show"],
                 vec!["orchestration", "dispatch-show"],
                 vec!["terminal", "list"],
+                vec!["environment", "list"],
                 vec!["terminal", "read"],
                 vec!["diagnostics", "memory"],
             ]
@@ -653,11 +795,28 @@ mod tests {
             terminal: "not-a-terminal".into(),
             cursor: None,
             limit: None,
+            environment: None,
         }));
         assert!(!validate_request(&SourceRequest::TerminalRead {
             terminal: "term_ok".into(),
             cursor: None,
             limit: Some(0),
+            environment: None,
+        }));
+        assert!(!validate_request(&SourceRequest::Terminals {
+            environment: Some("".into())
+        }));
+        assert!(!validate_request(&SourceRequest::Terminals {
+            environment: Some("down;stairs".into())
+        }));
+        assert!(validate_request(&SourceRequest::Terminals {
+            environment: Some("downstairs".into())
+        }));
+        assert!(validate_request(&SourceRequest::Terminals {
+            environment: Some("0aaf1b9f-c9cf-4fe3-a425-bd7d346dfd18".into())
+        }));
+        assert!(validate_request(&SourceRequest::Terminals {
+            environment: None
         }));
 
         let invalid = read_source_sync(SourceRequest::WorkerShow {

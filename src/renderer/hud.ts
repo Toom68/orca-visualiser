@@ -69,6 +69,8 @@ const SOURCE_GROUP: Record<SourceName, string> = {
   tasks: 'orca',
   inbox: 'orca',
   terminals: 'orca',
+  remoteTerminals: 'orca',
+  environments: 'orca',
   dispatches: 'orca',
   memory: 'orca',
   git: 'git',

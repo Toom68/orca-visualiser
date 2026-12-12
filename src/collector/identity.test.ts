@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import dispatchShowFixture from '../../fixtures/orca-dispatch-show.json';
 import terminalListFixture from '../../fixtures/orca-terminal-list.json';
+import workerShowFullFixture from '../../fixtures/orca-worker-show-full.json';
 import workerShowV2Fixture from '../../fixtures/orca-worker-show-v2.json';
 import workersV2Fixture from '../../fixtures/orca-worker-list-v2.json';
 import { buildState } from './normalize';
@@ -17,14 +18,16 @@ import {
 } from './parse';
 
 const RUN_ID = 'run_ab8c1bc27583';
-const LIVE_DISPATCH = 'ctx_cff1abd5e86d';
-const LIVE_TERMINAL = 'term_d7d27d8a-9188-4763-8b47-b91e383b078e';
+const LIVE_DISPATCH = 'ctx_dffab40755da';
+const LIVE_TERMINAL = 'term_92fdcd62-031c-4580-a4d6-2f16e2743751';
+const LIVE_TASK = 'task_0d5246ec2cf0';
+const LIVE_PANE_KEY = 'bd8c7c26-907d-4c13-bcb1-b5e13343e353:500624fc-3a99-4c37-afbd-e9878c1e1ff4';
 const PEER_COORDINATOR = 'peer:peerconv_8e3419c03cf7';
 
 function worker(overrides: Partial<OrcaWorker> = {}): OrcaWorker {
   return {
     dispatchId: LIVE_DISPATCH,
-    taskId: 'task_53c58d67a870',
+    taskId: LIVE_TASK,
     state: 'ready',
     agent: null,
     outcome: null,
@@ -56,7 +59,7 @@ function rawFor(workers: OrcaWorker[], extra: Record<string, unknown> = {}) {
 describe('real CLI identity fields (fixtures captured from orca)', () => {
   it('parses agent, outcome and coordinatedFrom from worker-list', () => {
     const workers = parseWorkersSource(workersV2Fixture);
-    expect(workers).toHaveLength(4);
+    expect(workers).toHaveLength(5);
     const live = workers.find((item) => item.dispatchId === LIVE_DISPATCH);
     expect(live?.agent).toBe('devin');
     expect(live?.outcome).toBe('in_progress');
@@ -73,11 +76,33 @@ describe('real CLI identity fields (fixtures captured from orca)', () => {
     expect(show.coordinatedFrom).toBe('PEECEE');
   });
 
-  it('parses agentIdentity from terminal-list, null when undetected', () => {
+  it('parses the nested --full worker-show record', () => {
+    const show = parseWorkerShowSource(workerShowFullFixture);
+    expect(show.dispatchId).toBe(LIVE_DISPATCH);
+    expect(show.taskId).toBe(LIVE_TASK);
+    expect(show.state).toBe('ready');
+    expect(show.stage).toBe('input_accepted');
+    expect(show.activity).toBe('working');
+    expect(show.terminal).toBe(LIVE_TERMINAL);
+    expect(show.terminalState).toBe('retained');
+    expect(show.agent).toBe('devin');
+    expect(show.host).toBe('local');
+    expect(show.agentIdentity).toBe('devin');
+    expect(show.paneKey).toBe(LIVE_PANE_KEY);
+    expect(show.assigneeHandle).toBe(LIVE_TERMINAL);
+    expect(show.processIncarnation).toBe('91a09303-9eff-4846-8339-af3580ba29d8::C:/Users/Ben/orca/workspaces/orca-visualiser/borrow-w-identity2-finish-the-identit-499b@@730fba13:07cfc34a-ec63-40ab-912a-2b1818eca78f');
+    expect(show.coordinatedFrom).toBe('PEECEE');
+  });
+
+  it('parses agentIdentity and pane coordinates from terminal-list', () => {
     const terminals = parseTerminalsSource(terminalListFixture);
     expect(terminals).toHaveLength(2);
     const devinPane = terminals.find((item) => item.handle === LIVE_TERMINAL);
     expect(devinPane?.agentIdentity).toBe('devin');
+    expect(devinPane?.branch).toBe('refs/heads/ov-identity2');
+    expect(devinPane?.ptyId).toBe('91a09303-9eff-4846-8339-af3580ba29d8::C:/Users/Ben/orca/workspaces/orca-visualiser/borrow-w-identity2-finish-the-identit-499b@@730fba13');
+    expect(devinPane?.incarnationId).toBe('07cfc34a-ec63-40ab-912a-2b1818eca78f');
+    expect(devinPane?.paneKey).toBe(LIVE_PANE_KEY);
     const other = terminals.find((item) => item.handle !== LIVE_TERMINAL);
     expect(other?.agentIdentity).toBeNull();
   });
@@ -86,10 +111,14 @@ describe('real CLI identity fields (fixtures captured from orca)', () => {
     const record = parseDispatchShowSource(dispatchShowFixture);
     expect(record.id).toBe(LIVE_DISPATCH);
     expect(record.runId).toBe(RUN_ID);
-    expect(record.taskId).toBe('task_53c58d67a870');
+    expect(record.taskId).toBe(LIVE_TASK);
     expect(record.depth).toBe(1);
     expect(record.assigneeHandle).toBe(LIVE_TERMINAL);
+    expect(record.assigneePaneKey).toBe(LIVE_PANE_KEY);
     expect(record.creatorHandle).toBe(PEER_COORDINATOR);
+    // host_scope arrives as a JSON *string* in this CLI version.
+    expect(record.hostId).toBe('local');
+    expect(record.processIncarnation).toBe('91a09303-9eff-4846-8339-af3580ba29d8::C:/Users/Ben/orca/workspaces/orca-visualiser/borrow-w-identity2-finish-the-identit-499b@@730fba13:07cfc34a-ec63-40ab-912a-2b1818eca78f');
   });
 });
 
@@ -106,10 +135,16 @@ describe('worker agent identity resolution', () => {
       agentIdentity: 'codex',
       worktreeId: 'repo::C:/repo/work',
       worktreePath: 'C:/repo/work',
+      branch: 'refs/heads/main',
       title: '⠼ Codex',
       connected: true,
       executionHostId: 'local',
       lastOutputAt: 1_000,
+      ptyId: 'repo::C:/repo/work@@1',
+      incarnationId: 'inc_1',
+      paneKey: 'tab:leaf',
+      environmentId: 'local',
+      environmentName: 'local',
     }];
     const state = buildState(rawFor([worker()], { terminals }), null, 1_000);
     const node = state.agents.find((item) => item.dispatchIds.includes(LIVE_DISPATCH));
@@ -122,10 +157,16 @@ describe('worker agent identity resolution', () => {
       agentIdentity: 'codex',
       worktreeId: 'repo::C:/repo/work',
       worktreePath: 'C:/repo/work',
+      branch: null,
       title: null,
       connected: true,
       executionHostId: 'local',
       lastOutputAt: null,
+      ptyId: null,
+      incarnationId: null,
+      paneKey: null,
+      environmentId: 'local',
+      environmentName: 'local',
     }];
     const state = buildState(rawFor([worker()], {
       terminals,
@@ -152,12 +193,56 @@ describe('worker agent identity resolution', () => {
     expect(node?.agent).toBe('devin');
   });
 
+  it('links the dispatch to its terminal through processIncarnation', () => {
+    // The captured dispatch-show and terminal-list fixtures share the same
+    // ptyId:incarnationId pair — the chain works even with no handle hint.
+    const dispatch = parseDispatchShowSource(dispatchShowFixture);
+    const terminals = parseTerminalsSource(terminalListFixture);
+    const orphaned = worker({ terminal: null });
+    const state = buildState(rawFor([orphaned], {
+      terminals,
+      tasksByRun: { [RUN_ID]: [task(LIVE_TASK, LIVE_DISPATCH)] },
+      dispatchShows: { [LIVE_TASK]: dispatch },
+    }), null, 1_000);
+    const node = state.agents.find((item) => item.dispatchIds.includes(LIVE_DISPATCH));
+    expect(node?.terminal).toBe(LIVE_TERMINAL);
+    expect(node?.paneKey).toBe(LIVE_PANE_KEY);
+    expect(node?.agent).toBe('devin');
+  });
+
+  it('scopes remote worktree matches to the dispatch environment', () => {
+    const remoteTerminal: OrcaTerminal = {
+      handle: 'term_remote1-0000-4000-8000-000000000000',
+      agentIdentity: 'codex',
+      worktreeId: 'repo::C:/repo/work',
+      worktreePath: 'C:/repo/work',
+      branch: null,
+      title: null,
+      connected: true,
+      executionHostId: 'downstairs',
+      lastOutputAt: null,
+      ptyId: null,
+      incarnationId: null,
+      paneKey: null,
+      environmentId: 'downstairs',
+      environmentName: 'Downstairs',
+    };
+    const state = buildState(rawFor([worker({ terminal: null, host: 'downstairs' })], {
+      environments: [{ id: 'downstairs', name: 'Downstairs' }],
+      remoteTerminals: [remoteTerminal],
+    }), null, 1_000);
+    const node = state.agents.find((item) => item.dispatchIds.includes(LIVE_DISPATCH));
+    expect(node?.terminal).toBe(remoteTerminal.handle);
+    expect(node?.agent).toBe('codex');
+    expect(node?.host).toBe('Downstairs');
+  });
+
   it('observation.agentWait marks the worker waiting even without waitingOnHuman', () => {
     const state = buildState(rawFor([worker()], {
       workerShows: {
         [LIVE_DISPATCH]: {
           dispatchId: LIVE_DISPATCH,
-          taskId: 'task_53c58d67a870',
+          taskId: LIVE_TASK,
           runId: RUN_ID,
           followUpOf: null,
           state: 'ready',
@@ -212,10 +297,16 @@ describe('coordinator identity resolution', () => {
       agentIdentity: 'claude',
       worktreeId: null,
       worktreePath: 'C:/repo/coordinator',
+      branch: null,
       title: '⠼ Claude',
       connected: true,
       executionHostId: 'local',
       lastOutputAt: 1_000,
+      ptyId: null,
+      incarnationId: null,
+      paneKey: null,
+      environmentId: 'local',
+      environmentName: 'local',
     }];
     const state = buildState(rawFor([worker()], {
       terminals,

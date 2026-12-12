@@ -24,6 +24,7 @@ import {
   ParseError,
   parseAgentsSource,
   parseDispatchShowSource,
+  parseEnvironmentsSource,
   parseGitStatsSource,
   parseInboxSource,
   parseMemorySource,
@@ -36,6 +37,7 @@ import {
   parseWorkersSource,
   type OrcaAgent,
   type OrcaDispatchShow,
+  type OrcaEnvironment,
   type OrcaInboxMessage,
   type OrcaMemory,
   type OrcaRun,
@@ -87,7 +89,7 @@ const DEFAULT_TIMERS: CollectorTimers = {
   },
 };
 
-const SOURCE_NAMES: SourceName[] = ['agents', 'runs', 'workers', 'tasks', 'inbox', 'terminals', 'dispatches', 'memory', 'git', 'devin'];
+const SOURCE_NAMES: SourceName[] = ['agents', 'runs', 'workers', 'tasks', 'inbox', 'terminals', 'remoteTerminals', 'environments', 'dispatches', 'memory', 'git', 'devin'];
 
 function defaultStatuses(): Record<SourceName, SourceStatus> {
   return Object.fromEntries(SOURCE_NAMES.map((source) => [source, { ok: true, lastOkMs: null, lastError: null, latencyMs: null }])) as Record<SourceName, SourceStatus>;
@@ -194,6 +196,9 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
   const inboxByRun = new Map<string, OrcaInboxMessage[]>();
   const workerShows = new Map<string, OrcaWorkerShow>();
   const terminalsData: { value: OrcaTerminal[] } = { value: [] };
+  const environmentsData: { value: OrcaEnvironment[] } = { value: [] };
+  /** Last-good terminal rows per saved environment, keyed by env id. */
+  const remoteTerminalsByEnv = new Map<string, OrcaTerminal[]>();
   const dispatchShows = new Map<string, OrcaDispatchShow>();
   const dispatchShowMisses = new Map<string, number>();
   const gitStats = new Map<string, GitStatsRaw | null>();
@@ -394,11 +399,13 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
     }
     shellInFlight = true;
     const terminal = node.terminal;
+    // Remote terminals must be read through their own environment's Orca.
+    const environment = [...remoteTerminalsByEnv.entries()].find(([, rows]) => rows.some((row) => row.handle === terminal))?.[0];
     try {
       // Page forward once more while the last read was cut short — keeps the
       // tail complete without re-fetching retained output every poll.
       for (let hop = 0; hop < 3; hop++) {
-        const result = await callBridge(() => bridge.readSource({ source: 'terminalRead', terminal, cursor: shellCursor, limit: SHELL_LIMIT }));
+        const result = await callBridge(() => bridge.readSource({ source: 'terminalRead', terminal, cursor: shellCursor, limit: SHELL_LIMIT, environment }));
         if (selectedAgentId !== agentId || stopped) {
           return;
         }
@@ -562,15 +569,76 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
   }
 
   async function pollWorkerShows(): Promise<void> {
+    // Tolerate per-dispatch failures: a dispatch that settled between the
+    // worker-list and worker-show polls, or one owned by an unreachable remote
+    // host, must not take down the whole worker source.
+    let firstError: unknown = null;
+    let attempted = 0;
+    let succeeded = 0;
     for (const worker of nonSettledDispatches()) {
-      const result = await callBridge(() => bridge.readSource({ source: 'workerShow', dispatchId: worker.dispatchId }));
-      workerShows.set(worker.dispatchId, parseSourceResult(result, parseWorkerShowSource, 'workerShow'));
+      attempted += 1;
+      try {
+        const result = await callBridge(() => bridge.readSource({ source: 'workerShow', dispatchId: worker.dispatchId }));
+        workerShows.set(worker.dispatchId, parseSourceResult(result, parseWorkerShowSource, 'workerShow'));
+        succeeded += 1;
+      } catch (error) {
+        firstError ??= error;
+      }
+    }
+    if (attempted > 0 && succeeded === 0 && firstError) {
+      throw firstError;
     }
   }
 
   async function pollTerminals(): Promise<void> {
     const result = await callBridge(() => bridge.readSource({ source: 'terminals' }));
-    terminalsData.value = parseSourceResult(result, parseTerminalsSource, 'terminals');
+    terminalsData.value = parseSourceResult(result, parseTerminalsSource, 'terminals').map((terminal) => ({
+      ...terminal,
+      environmentId: 'local',
+      environmentName: 'local',
+    }));
+  }
+
+  async function pollEnvironments(): Promise<void> {
+    const result = await callBridge(() => bridge.readSource({ source: 'environments' }));
+    environmentsData.value = parseSourceResult(result, parseEnvironmentsSource, 'environments');
+    const liveIds = new Set(environmentsData.value.map((environment) => environment.id));
+    for (const envId of [...remoteTerminalsByEnv.keys()]) {
+      if (!liveIds.has(envId)) {
+        remoteTerminalsByEnv.delete(envId);
+      }
+    }
+  }
+
+  async function pollRemoteTerminals(): Promise<void> {
+    const environments = environmentsData.value;
+    if (environments.length === 0) {
+      return;
+    }
+    // Remote terminals live on their host's Orca; query each saved environment
+    // and tolerate unreachable ones — last-good rows stay until the env itself
+    // disappears from `environment list`.
+    let firstError: unknown = null;
+    let succeeded = 0;
+    for (const environment of environments.slice(0, 8)) {
+      try {
+        const result = await callBridge(() => bridge.readSource({ source: 'terminals', environment: environment.id }));
+        remoteTerminalsByEnv.set(
+          environment.id,
+          parseSourceResult(result, parseTerminalsSource, 'terminals').map((terminal) => ({
+            ...terminal,
+            environmentId: environment.id,
+            environmentName: environment.name,
+          })),
+        );
+        succeeded += 1;
+      } catch (error) {
+        firstError ??= error;
+      }
+    }
+    if (succeeded === 0 && firstError) {
+      throw firstError;
+    }
   }
 
   async function pollDispatchShows(): Promise<void> {
@@ -621,6 +689,8 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
       inboxByRun,
       workerShows,
       terminals: terminalsData.value,
+      environments: environmentsData.value,
+      remoteTerminals: [...remoteTerminalsByEnv.values()].flat(),
       dispatchShows,
       memory: memoryData,
       memoryObservedAtMs,
@@ -823,6 +893,8 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
   }
   addPoller('workerShow', 'workers', 5_000, false, pollWorkerShows);
   addPoller('terminals', 'terminals', 5_000, false, pollTerminals);
+  addPoller('environments', 'environments', 30_000, true, pollEnvironments);
+  addPoller('remoteTerminals', 'remoteTerminals', 10_000, false, pollRemoteTerminals);
   addPoller('dispatchShow', 'dispatches', 10_000, false, pollDispatchShows);
 
   return {

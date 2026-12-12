@@ -102,7 +102,9 @@ export class FixtureBridge implements Bridge {
         return this.result(envelope({ terminal: read }));
       }
       case 'terminals':
-        return this.result(envelope({ terminals: terminalsAt(time.loopMs, nowMs) }));
+        return this.result(envelope({ terminals: req.environment ? [] : terminalsAt(time.loopMs, nowMs) }));
+      case 'environments':
+        return this.result(envelope({ environments: [] }));
       case 'dispatchShow': {
         const show = dispatchShowAt(req.taskId, time.loopMs);
         if (!show) {

@@ -11,6 +11,8 @@ function sources(): Record<SourceName, SourceStatus> {
     tasks: { ok: true, lastOkMs: null, lastError: null, latencyMs: null },
     inbox: { ok: true, lastOkMs: null, lastError: null, latencyMs: null },
     terminals: { ok: true, lastOkMs: null, lastError: null, latencyMs: null },
+    remoteTerminals: { ok: true, lastOkMs: null, lastError: null, latencyMs: null },
+    environments: { ok: true, lastOkMs: null, lastError: null, latencyMs: null },
     dispatches: { ok: true, lastOkMs: null, lastError: null, latencyMs: null },
     memory: { ok: true, lastOkMs: null, lastError: null, latencyMs: null },
     git: { ok: true, lastOkMs: null, lastError: null, latencyMs: null },

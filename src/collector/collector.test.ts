@@ -202,6 +202,8 @@ class TestBridge implements Bridge {
           }));
         case 'terminals':
           return this.result(envelope({ terminals: [] }));
+        case 'environments':
+          return this.result(envelope({ environments: [] }));
         case 'dispatchShow':
           return this.result(envelope({
             dispatch: {
