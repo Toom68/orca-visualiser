@@ -27,12 +27,17 @@ const chrome = spawn(CHROME, [
   '--headless=new',
   '--disable-gpu',
   '--no-sandbox',
+  '--disable-dev-shm-usage',
   '--hide-scrollbars',
   `--window-size=${capW},${capH}`,
   `--remote-debugging-port=${port}`,
+  '--enable-logging=stderr', '--v=0',
   `--user-data-dir=${process.env.TEMP ?? '/tmp'}/ov-int-${port}`,
   'about:blank',
 ]);
+
+let chromeErr = '';
+chrome.stderr?.on('data', (d) => { chromeErr += d.toString(); if (chromeErr.length > 8000) chromeErr = chromeErr.slice(-8000); });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -75,7 +80,9 @@ try {
       target = list.find((t) => t.type === 'page');
     } catch {}
   }
-  if (!target) throw new Error('no debug target');
+  if (!target) {
+throw new Error(`no debug target — chrome may have failed to start (exit=${chrome.exitCode}). stderr tail: ${chromeErr.slice(-1500)}`);
+  }
 
   ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((r) => (ws.onopen = r));
