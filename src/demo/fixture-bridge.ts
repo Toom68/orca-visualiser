@@ -7,12 +7,14 @@ import {
   DEMO_RUN,
   agentsAt,
   devinSessionsAt,
+  dispatchShowAt,
   gitStatsAt,
   memoryAt,
   messagesAt,
   scenarioTime,
   tasksAt,
   terminalReadAt,
+  terminalsAt,
   usageRowsAt,
   workerShowAt,
   workersAt,
@@ -98,6 +100,22 @@ export class FixtureBridge implements Bridge {
           };
         }
         return this.result(envelope({ terminal: read }));
+      }
+      case 'terminals':
+        return this.result(envelope({ terminals: terminalsAt(time.loopMs, nowMs) }));
+      case 'dispatchShow': {
+        const show = dispatchShowAt(req.taskId, time.loopMs);
+        if (!show) {
+          return {
+            ok: false,
+            stdout: '',
+            error: 'dispatch not active in the demo script',
+            exitCode: 1,
+            latencyMs: this.latencyMs,
+            atMs: nowMs,
+          };
+        }
+        return this.result(envelope({ dispatch: show }));
       }
       case 'memory':
         return this.result(envelope(memoryAt(time.loopMs, nowMs)), 12);

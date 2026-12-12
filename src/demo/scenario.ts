@@ -13,9 +13,11 @@ import {
   parseTasksSource,
   parseWorkersSource,
   type OrcaAgent,
+  type OrcaDispatchShow,
   type OrcaInboxMessage,
   type OrcaMemory,
   type OrcaTask,
+  type OrcaTerminal,
   type OrcaWorker,
   type OrcaWorkerShow,
 } from '../collector/parse';
@@ -156,6 +158,9 @@ export function workersAt(elapsedMs: number): OrcaWorker[] {
       dispatchId: worker.dispatchId,
       taskId: worker.taskId,
       state,
+      agent: 'devin',
+      outcome: state === 'succeeded' ? 'succeeded' : state === 'failed' ? 'failed' : null,
+      coordinatedFrom: 'local',
       liveness: workerLiveness(worker, state),
       terminal: worker.terminal,
       terminalState: state === 'succeeded' || state === 'failed' ? 'retained' : 'running',
@@ -173,6 +178,8 @@ export function tasksAt(elapsedMs: number): OrcaTask[] {
       id: worker.taskId,
       title: worker.title,
       status: state === 'failed' ? 'failed' : state === 'succeeded' ? 'completed' : state === 'starting' ? 'open' : 'in_progress',
+      dispatchId: worker.dispatchId,
+      assignee: null,
     };
   });
 }
@@ -191,13 +198,55 @@ export function workerShowAt(dispatchId: string, elapsedMs: number): OrcaWorkerS
     followUpOf: null,
     state,
     stage: worker.stuckStarting || state === 'starting' ? 'awaiting_agent' : state === 'succeeded' || state === 'failed' ? 'settled' : 'working',
+    activity: state === 'working' ? 'working' : state === 'starting' ? 'awaiting_agent' : 'idle',
+    lastActivity: null,
     liveness: workerLiveness(worker, state),
     terminal: worker.terminal,
     terminalState: state === 'succeeded' || state === 'failed' ? 'retained' : 'running',
     workspace: worker.workspace,
+    coordinatedFrom: 'local',
     attention: state === 'failed' ? ['failed'] : [],
     waitingOnHuman: waiting ? 'yes' : 'no',
+    agentWait: waiting ? { kind: 'question' } : null,
     progress: null,
+  };
+}
+
+export function terminalsAt(elapsedMs: number, nowMs: number): OrcaTerminal[] {
+  return introducedWorkers(elapsedMs).map((worker) => {
+    const state = workerStateAt(worker, elapsedMs);
+    return {
+      handle: worker.terminal,
+      agentIdentity: 'devin',
+      worktreeId: worker.workspace,
+      worktreePath: worker.workspace.slice(worker.workspace.indexOf('::') + 2) || null,
+      title: worker.title,
+      connected: state !== 'succeeded' && state !== 'failed',
+      executionHostId: 'local',
+      lastOutputAt: state === 'working' ? nowMs - 2_000 : nowMs - 60_000,
+    };
+  });
+}
+
+export function dispatchShowAt(taskId: string, elapsedMs: number): OrcaDispatchShow | null {
+  const worker = DEMO_WORKERS.find((item) => item.taskId === taskId);
+  if (!worker || elapsedMs < worker.introMs) {
+    return null;
+  }
+  const state = workerStateAt(worker, elapsedMs);
+  return {
+    id: worker.dispatchId,
+    runId: DEMO_RUN.id,
+    taskId: worker.taskId,
+    status: state === 'starting' ? 'dispatched' : state === 'working' || state === 'waiting' ? 'running' : state,
+    assigneeHandle: worker.terminal,
+    assigneeOrcaSessionId: null,
+    assigneePaneKey: null,
+    creatorHandle: 'peer:peerconv_demo',
+    creatorOrcaSessionId: null,
+    creatorPaneKey: null,
+    depth: 1,
+    hostScope: 'local',
   };
 }
 

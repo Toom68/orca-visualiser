@@ -10,6 +10,8 @@ function sources(): Record<SourceName, SourceStatus> {
     workers: { ok: true, lastOkMs: null, lastError: null, latencyMs: null },
     tasks: { ok: true, lastOkMs: null, lastError: null, latencyMs: null },
     inbox: { ok: true, lastOkMs: null, lastError: null, latencyMs: null },
+    terminals: { ok: true, lastOkMs: null, lastError: null, latencyMs: null },
+    dispatches: { ok: true, lastOkMs: null, lastError: null, latencyMs: null },
     memory: { ok: true, lastOkMs: null, lastError: null, latencyMs: null },
     git: { ok: true, lastOkMs: null, lastError: null, latencyMs: null },
     devin: { ok: true, lastOkMs: null, lastError: null, latencyMs: null },

@@ -23,6 +23,7 @@ import { buildState, type NormalizeRaw } from './normalize';
 import {
   ParseError,
   parseAgentsSource,
+  parseDispatchShowSource,
   parseGitStatsSource,
   parseInboxSource,
   parseMemorySource,
@@ -30,13 +31,16 @@ import {
   parseSourceResult,
   parseTasksSource,
   parseTerminalReadSource,
+  parseTerminalsSource,
   parseWorkerShowSource,
   parseWorkersSource,
   type OrcaAgent,
+  type OrcaDispatchShow,
   type OrcaInboxMessage,
   type OrcaMemory,
   type OrcaRun,
   type OrcaTask,
+  type OrcaTerminal,
   type OrcaWorker,
   type OrcaWorkerShow,
 } from './parse';
@@ -83,7 +87,7 @@ const DEFAULT_TIMERS: CollectorTimers = {
   },
 };
 
-const SOURCE_NAMES: SourceName[] = ['agents', 'runs', 'workers', 'tasks', 'inbox', 'memory', 'git', 'devin'];
+const SOURCE_NAMES: SourceName[] = ['agents', 'runs', 'workers', 'tasks', 'inbox', 'terminals', 'dispatches', 'memory', 'git', 'devin'];
 
 function defaultStatuses(): Record<SourceName, SourceStatus> {
   return Object.fromEntries(SOURCE_NAMES.map((source) => [source, { ok: true, lastOkMs: null, lastError: null, latencyMs: null }])) as Record<SourceName, SourceStatus>;
@@ -189,6 +193,9 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
   const tasksByRun = new Map<string, OrcaTask[]>();
   const inboxByRun = new Map<string, OrcaInboxMessage[]>();
   const workerShows = new Map<string, OrcaWorkerShow>();
+  const terminalsData: { value: OrcaTerminal[] } = { value: [] };
+  const dispatchShows = new Map<string, OrcaDispatchShow>();
+  const dispatchShowMisses = new Map<string, number>();
   const gitStats = new Map<string, GitStatsRaw | null>();
   const devinSessionsData: { value: DevinSessionRow[] } = { value: [] };
   const devinUsageTotals = new Map<string, DevinUsageTotal[]>();
@@ -561,6 +568,50 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
     }
   }
 
+  async function pollTerminals(): Promise<void> {
+    const result = await callBridge(() => bridge.readSource({ source: 'terminals' }));
+    terminalsData.value = parseSourceResult(result, parseTerminalsSource, 'terminals');
+  }
+
+  async function pollDispatchShows(): Promise<void> {
+    const runId = selectedRunForScopedPolls();
+    const tasks = runId ? tasksByRun.get(runId) ?? [] : [];
+    if (dispatchShows.size >= 40) {
+      const liveTasks = new Set(tasks.map((task) => task.id));
+      for (const taskId of [...dispatchShows.keys()]) {
+        if (!liveTasks.has(taskId)) {
+          dispatchShows.delete(taskId);
+        }
+      }
+    }
+    // Creator provenance never changes, so only fetch tasks without a record.
+    let fetched = 0;
+    let firstError: unknown = null;
+    let succeeded = 0;
+    for (const task of tasks) {
+      if (dispatchShows.has(task.id) || (dispatchShowMisses.get(task.id) ?? 0) >= 3 || fetched >= 6) {
+        continue;
+      }
+      try {
+        const result = await callBridge(() => bridge.readSource({ source: 'dispatchShow', taskId: task.id }));
+        dispatchShows.set(task.id, parseSourceResult(result, parseDispatchShowSource, 'dispatchShow'));
+        succeeded += 1;
+      } catch (error) {
+        // One stale or pruned task row means no record for that task, not a
+        // dispatch-show outage. Retry it a few times, then drop it quietly.
+        dispatchShowMisses.set(task.id, (dispatchShowMisses.get(task.id) ?? 0) + 1);
+        firstError ??= error;
+      }
+      fetched += 1;
+      if (dispatchShows.size >= 40) {
+        break;
+      }
+    }
+    if (firstError && succeeded === 0 && dispatchShows.size === 0) {
+      throw firstError;
+    }
+  }
+
   function makeRaw(): NormalizeRaw {
     return {
       agents: agentsData.value,
@@ -569,6 +620,8 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
       tasksByRun,
       inboxByRun,
       workerShows,
+      terminals: terminalsData.value,
+      dispatchShows,
       memory: memoryData,
       memoryObservedAtMs,
       gitStats,
@@ -769,6 +822,8 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
     addPoller('devinModels', 'devin', 30 * 60_000, true, pollDevinModels);
   }
   addPoller('workerShow', 'workers', 5_000, false, pollWorkerShows);
+  addPoller('terminals', 'terminals', 5_000, false, pollTerminals);
+  addPoller('dispatchShow', 'dispatches', 10_000, false, pollDispatchShows);
 
   return {
     mode: options.mode,

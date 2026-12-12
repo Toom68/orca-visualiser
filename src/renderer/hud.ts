@@ -68,6 +68,8 @@ const SOURCE_GROUP: Record<SourceName, string> = {
   workers: 'orca',
   tasks: 'orca',
   inbox: 'orca',
+  terminals: 'orca',
+  dispatches: 'orca',
   memory: 'orca',
   git: 'git',
   devin: 'devin',

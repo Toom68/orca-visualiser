@@ -20,6 +20,8 @@ pub enum SourceRequest {
     Tasks { run_id: String },
     Inbox { run_id: String, limit: i64 },
     WorkerShow { dispatch_id: String },
+    DispatchShow { task_id: String },
+    Terminals,
     TerminalRead { terminal: String, cursor: Option<u64>, limit: Option<i64> },
     Memory,
     DevinModels,
@@ -111,6 +113,10 @@ pub(crate) fn valid_dispatch_id(value: &str) -> bool {
     valid_hex_id(value, "ctx_")
 }
 
+pub(crate) fn valid_task_id(value: &str) -> bool {
+    valid_hex_id(value, "task_")
+}
+
 pub(crate) fn valid_terminal_id(value: &str) -> bool {
     value.len() > 5
         && value.len() <= 72
@@ -135,6 +141,7 @@ pub fn validate_request(req: &SourceRequest) -> bool {
         SourceRequest::Workers { run_id } | SourceRequest::Tasks { run_id } => valid_run_id(run_id),
         SourceRequest::Inbox { run_id, limit } => valid_run_id(run_id) && (1..=200).contains(limit),
         SourceRequest::WorkerShow { dispatch_id } => valid_dispatch_id(dispatch_id),
+        SourceRequest::DispatchShow { task_id } => valid_task_id(task_id),
         SourceRequest::TerminalRead { terminal, limit, .. } => {
             valid_terminal_id(terminal) && limit.map_or(true, |n| (1..=1000).contains(&n))
         }
@@ -175,6 +182,13 @@ pub fn orca_argv(req: &SourceRequest) -> Option<Vec<String>> {
             argv.push(dispatch_id.clone());
             Some(with_json(argv))
         }
+        SourceRequest::DispatchShow { task_id } => {
+            let mut argv = base(&["orchestration", "dispatch-show"]);
+            argv.push("--task".to_string());
+            argv.push(task_id.clone());
+            Some(with_json(argv))
+        }
+        SourceRequest::Terminals => Some(with_json(base(&["terminal", "list"]))),
         SourceRequest::TerminalRead {
             terminal,
             cursor,
@@ -220,6 +234,8 @@ pub fn orca_command_words() -> Vec<Vec<&'static str>> {
         vec!["orchestration", "task-list"],
         vec!["orchestration", "inbox"],
         vec!["orchestration", "worker-show"],
+        vec!["orchestration", "dispatch-show"],
+        vec!["terminal", "list"],
         vec!["terminal", "read"],
         vec!["diagnostics", "memory"],
     ]
@@ -526,6 +542,24 @@ mod tests {
             ]
         );
         assert_eq!(
+            argv_strings(SourceRequest::DispatchShow {
+                task_id: "task_0123456789ab".into()
+            }),
+            [
+                "orchestration",
+                "dispatch-show",
+                "--environment",
+                "local",
+                "--task",
+                "task_0123456789ab",
+                "--json"
+            ]
+        );
+        assert_eq!(
+            argv_strings(SourceRequest::Terminals),
+            ["terminal", "list", "--environment", "local", "--json"]
+        );
+        assert_eq!(
             argv_strings(SourceRequest::TerminalRead {
                 terminal: "term_9674b79d-3b00-4f7f-82b5-c803b0b89ffb".into(),
                 cursor: Some(42),
@@ -582,6 +616,8 @@ mod tests {
                 vec!["orchestration", "task-list"],
                 vec!["orchestration", "inbox"],
                 vec!["orchestration", "worker-show"],
+                vec!["orchestration", "dispatch-show"],
+                vec!["terminal", "list"],
                 vec!["terminal", "read"],
                 vec!["diagnostics", "memory"],
             ]
@@ -606,6 +642,9 @@ mod tests {
         }));
         assert!(!validate_request(&SourceRequest::WorkerShow {
             dispatch_id: "ctx_bad".into()
+        }));
+        assert!(!validate_request(&SourceRequest::DispatchShow {
+            task_id: "ctx_0123456789ab".into()
         }));
         assert!(!validate_request(&SourceRequest::GitStats {
             worktree_path: "relative/path".into()

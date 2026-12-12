@@ -37,10 +37,15 @@ export interface OrcaWorker {
   taskId: string;
   state: string;
   liveness: string | null;
+  /** Agent kind Orca recorded at launch (e.g. `devin`); absent on older hosts. */
+  agent: string | null;
+  outcome: string | null;
   terminal: string | null;
   terminalState: string | null;
   workspace: string | null;
   host: string;
+  /** Machine hosting the coordinator, e.g. `PEECEE`; absent on older hosts. */
+  coordinatedFrom: string | null;
   attention: string[];
 }
 
@@ -48,6 +53,8 @@ export interface OrcaTask {
   id: string;
   status: string;
   title: string;
+  dispatchId: string | null;
+  assignee: string | null;
 }
 
 export interface OrcaInboxMessage {
@@ -73,12 +80,45 @@ export interface OrcaWorkerShow {
   state: string | null;
   stage: string | null;
   liveness: string | null;
+  /** Current observed activity (e.g. `working`); the honest liveness signal. */
+  activity: string | null;
+  lastActivity: string | null;
   terminal: string | null;
   terminalState: string | null;
   workspace: string | null;
+  coordinatedFrom: string | null;
   attention: string[];
   waitingOnHuman: string | null;
+  /** `observation.agentWait` — proof the worker is parked on a human prompt. */
+  agentWait: unknown;
   progress: unknown;
+}
+
+export interface OrcaTerminal {
+  handle: string;
+  /** Agent kind Orca detected for the pane (e.g. `devin`); null when undetected. */
+  agentIdentity: string | null;
+  worktreeId: string | null;
+  worktreePath: string | null;
+  title: string | null;
+  connected: boolean;
+  executionHostId: string | null;
+  lastOutputAt: number | null;
+}
+
+export interface OrcaDispatchShow {
+  id: string;
+  runId: string | null;
+  taskId: string | null;
+  status: string | null;
+  assigneeHandle: string | null;
+  assigneeOrcaSessionId: string | null;
+  assigneePaneKey: string | null;
+  creatorHandle: string | null;
+  creatorOrcaSessionId: string | null;
+  creatorPaneKey: string | null;
+  depth: number | null;
+  hostScope: string | null;
 }
 
 export interface MemorySession {
@@ -245,10 +285,13 @@ export function parseWorkersSource(input: unknown): OrcaWorker[] {
       taskId: text(worker.taskId),
       state: text(worker.state, 'unknown'),
       liveness: nullableText(worker.liveness),
+      agent: nullableText(worker.agent),
+      outcome: nullableText(worker.outcome),
       terminal: nullableText(worker.terminal),
       terminalState: nullableText(worker.terminalState),
       workspace: nullableText(worker.workspace),
       host: text(worker.host, 'unknown'),
+      coordinatedFrom: nullableText(worker.coordinatedFrom),
       attention: stringArray(worker.attention),
     }))
     .filter((worker) => worker.dispatchId.length > 0 && worker.taskId.length > 0);
@@ -257,7 +300,13 @@ export function parseWorkersSource(input: unknown): OrcaWorker[] {
 export function parseTasksSource(input: unknown): OrcaTask[] {
   const result = resultRecord(input, 'tasks');
   return objectArray(result.tasks)
-    .map((task) => ({ id: text(task.id), status: text(task.status, 'unknown'), title: text(task.title) }))
+    .map((task) => ({
+      id: text(task.id),
+      status: text(task.status, 'unknown'),
+      title: text(task.title),
+      dispatchId: nullableText(task.dispatchId),
+      assignee: nullableText(task.assignee),
+    }))
     .filter((task) => task.id.length > 0);
 }
 
@@ -288,6 +337,7 @@ export function parseInboxSource(input: unknown): OrcaInboxMessage[] {
 
 export function parseWorkerShowSource(input: unknown): OrcaWorkerShow {
   const result = resultRecord(input, 'workerShow');
+  const observation = isRecord(result.observation) ? result.observation : null;
   return {
     dispatchId: text(result.dispatchId),
     taskId: nullableText(result.taskId),
@@ -296,13 +346,62 @@ export function parseWorkerShowSource(input: unknown): OrcaWorkerShow {
     state: nullableText(result.state),
     stage: nullableText(result.stage),
     liveness: nullableText(result.liveness),
+    activity: nullableText(result.activity),
+    lastActivity: nullableText(result.lastActivity),
     terminal: nullableText(result.terminal),
     terminalState: nullableText(result.terminalState),
     workspace: nullableText(result.workspace),
+    coordinatedFrom: nullableText(result.coordinatedFrom),
     attention: stringArray(result.attention),
     waitingOnHuman: nullableText(result.waitingOnHuman),
+    agentWait: observation ? observation.agentWait ?? null : null,
     progress: result.progress,
   };
+}
+
+export function parseTerminalsSource(input: unknown): OrcaTerminal[] {
+  const result = resultRecord(input, 'terminals');
+  return objectArray(result.terminals)
+    .map((terminal) => ({
+      handle: text(terminal.handle),
+      agentIdentity: nullableText(terminal.agentIdentity),
+      worktreeId: nullableText(terminal.worktreeId),
+      worktreePath: nullableText(terminal.worktreePath),
+      title: nullableText(terminal.title),
+      connected: booleanOr(terminal.connected, true),
+      executionHostId: nullableText(terminal.executionHostId),
+      lastOutputAt: numberOrNull(terminal.lastOutputAt),
+    }))
+    .filter((terminal) => terminal.handle.length > 0);
+}
+
+/** `dispatch-show` returns a snake_case record, unlike the camelCase list verbs. */
+export function parseDispatchShowSource(input: unknown): OrcaDispatchShow {
+  const result = resultRecord(input, 'dispatchShow');
+  const dispatch = isRecord(result.dispatch) ? result.dispatch : result;
+  return {
+    id: text(dispatch.id),
+    runId: nullableText(dispatch.run_id ?? dispatch.runId),
+    taskId: nullableText(dispatch.task_id ?? dispatch.taskId),
+    status: nullableText(dispatch.status),
+    assigneeHandle: nullableText(dispatch.assignee_handle ?? dispatch.assigneeHandle),
+    assigneeOrcaSessionId: nullableText(dispatch.assignee_orca_session_id ?? dispatch.assigneeOrcaSessionId),
+    assigneePaneKey: nullableText(dispatch.assignee_pane_key ?? dispatch.assigneePaneKey),
+    creatorHandle: nullableText(dispatch.creator_handle ?? dispatch.creatorHandle),
+    creatorOrcaSessionId: nullableText(dispatch.creator_orca_session_id ?? dispatch.creatorOrcaSessionId),
+    creatorPaneKey: nullableText(dispatch.creator_pane_key ?? dispatch.creatorPaneKey),
+    depth: numberOrNull(dispatch.depth),
+    hostScope: typeof dispatch.host_scope === 'string' ? dispatch.host_scope : isRecord(dispatch.hostScope) ? JSON.stringify(dispatch.hostScope) : nullableText(dispatch.hostScope ?? dispatch.host_scope),
+  };
+}
+
+/**
+ * Orca session ids for managed agents are `<kind>_<uuid>` (e.g.
+ * `devin_f165ff89_…`, `codex_319ab4fe_…`); plain uuids carry no kind.
+ */
+export function agentKindFromSessionId(sessionId: string | null | undefined): string | null {
+  const match = /^([a-z][a-z0-9]*)_[0-9a-f]{8}[_-]/.exec(sessionId ?? '');
+  return match?.[1] ?? null;
 }
 
 export function parseMemorySource(input: unknown): OrcaMemory {

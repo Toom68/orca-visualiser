@@ -1,6 +1,6 @@
 import type { NowPlayingSnapshot, NowPlayingTransportCommand } from '../shared/contract';
 import { dotMatrixTextSprite } from '../renderer/dither';
-import { renderDitheredArtwork, renderNoArtworkPlate } from './dither';
+import { renderCmykArtwork, renderCmykNoArtworkPlate } from './cmyk';
 import type { DemoNowPlayingSnapshot } from './demo-source';
 import { createNowPlayingSource, type NowPlayingSource } from './source';
 
@@ -45,11 +45,11 @@ function fitDotCanvas(text: string, maxWidth: number, color: string): HTMLCanvas
   let hi = text.length;
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
-    canvas = dotMatrixTextSprite(`${text.slice(0, mid)}…`, color, 2);
+    canvas = dotMatrixTextSprite(`${text.slice(0, mid)}…`, color, 1);
     if (canvas.width / (window.devicePixelRatio || 1) <= maxWidth) lo = mid;
     else hi = mid - 1;
   }
-  return dotMatrixTextSprite(`${text.slice(0, lo)}…`, color, 2);
+  return dotMatrixTextSprite(`${text.slice(0, lo)}…`, color, 1);
 }
 
 export function mountNowPlayingStrip(host: HTMLElement): NowPlayingStripHandle {
@@ -147,16 +147,16 @@ export function mountWithSource(host: HTMLElement, source: NowPlayingSource): No
           const objectUrl = snapshot.artwork ? artworkObjectUrl(snapshot) : null;
           const src = objectUrl ?? demoUrl!;
           try {
-            canvas = renderDitheredArtwork(await loadImage(src), { levels: 4, cells: 24, cssSize: 54 });
+            canvas = renderCmykArtwork(await loadImage(src), { cells: 34, cssSize: 72 });
           } finally {
             if (objectUrl) URL.revokeObjectURL(objectUrl);
           }
         } else {
-          canvas = renderNoArtworkPlate({ levels: 4, cells: 24, cssSize: 54 });
+          canvas = renderCmykNoArtworkPlate({ cells: 34, cssSize: 72 });
         }
         artCache.set(key, canvas);
       } catch {
-        canvas = renderNoArtworkPlate({ levels: 4, cells: 24, cssSize: 54 });
+        canvas = renderCmykNoArtworkPlate({ cells: 34, cssSize: 72 });
       }
     }
     if (destroyed || seq !== renderSeq || !canvas) return;

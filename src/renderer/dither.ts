@@ -153,13 +153,15 @@ export function drawOnboardingDither(canvas: HTMLCanvasElement): void {
 /**
  * Rasterises Silkscreen — a real pixel typeface by Jason Kottke, licensed under
  * SIL OFL 1.1 and bundled through Fontsource — then quantises its raster into
- * device-aligned 2×2 logical-pixel cells. The letterforms come from the font;
- * this pass only removes antialiasing so the two sanctioned dot-matrix readouts
- * stay crisp at instrument-badge size.
+ * device-aligned cells drawn as discrete dots with a one-pixel gap, like the
+ * dot-matrix readout on a physical instrument. The letterforms come from the
+ * font; this pass only removes antialiasing and prints the grid. At 24px sampled
+ * 2×2, caps land on roughly an 8×12 dot field — fine enough that "PLANET TELEX"
+ * stops reading as "PLANIT".
  */
 export function dotMatrixTextSprite(text: string, color: string, pixel = 2): HTMLCanvasElement {
   const dpr = Math.max(1, window.devicePixelRatio || 1);
-  const fontPx = 16;
+  const fontPx = 24;
   const sample = 2;
   const font = `700 ${fontPx}px "Silkscreen", ui-monospace, monospace`;
   const measure = document.createElement('canvas').getContext('2d');
@@ -171,7 +173,7 @@ export function dotMatrixTextSprite(text: string, color: string, pixel = 2): HTM
   // per-character draws loses that phase and turns a pixel face into broken type.
   const textW = Math.max(1, measure.measureText(text).width);
   const srcW = Math.ceil(textW) + 4;
-  const srcH = fontPx + 6;
+  const srcH = fontPx + 2;
   const source = document.createElement('canvas');
   source.width = srcW;
   source.height = srcH;
@@ -180,7 +182,7 @@ export function dotMatrixTextSprite(text: string, color: string, pixel = 2): HTM
   sg.font = font;
   sg.textBaseline = 'top';
   sg.fillStyle = '#fff';
-  sg.fillText(text, 2, 2);
+  sg.fillText(text, 2, 1);
 
   const pixels = sg.getImageData(0, 0, srcW, srcH).data;
   const cellsX = Math.ceil(srcW / sample);
@@ -197,6 +199,9 @@ export function dotMatrixTextSprite(text: string, color: string, pixel = 2): HTM
 
   const cellX = output.width / cellsX;
   const cellY = output.height / cellsY;
+  // A dot is the cell minus a one-device-pixel gap when the pitch affords it.
+  const dotW = Math.max(1, Math.round(cellX) - (cellX >= 1.5 ? 1 : 0));
+  const dotH = Math.max(1, Math.round(cellY) - (cellY >= 1.5 ? 1 : 0));
   for (let cy = 0; cy < cellsY; cy++) {
     for (let cx = 0; cx < cellsX; cx++) {
       let alpha = 0;
@@ -210,11 +215,9 @@ export function dotMatrixTextSprite(text: string, color: string, pixel = 2): HTM
         }
       }
       if (alpha / (samples * 255) > 0.24) {
-        const x0 = Math.round(cx * cellX);
-        const y0 = Math.round(cy * cellY);
-        const x1 = Math.round((cx + 1) * cellX);
-        const y1 = Math.round((cy + 1) * cellY);
-        og.fillRect(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
+        const x0 = Math.round(cx * cellX + (cellX - dotW) / 2);
+        const y0 = Math.round(cy * cellY + (cellY - dotH) / 2);
+        og.fillRect(x0, y0, dotW, dotH);
       }
     }
   }
