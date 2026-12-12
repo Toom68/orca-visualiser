@@ -8,7 +8,13 @@
 // Env: CAP_W/CAP_H (default 1920x1080).
 import { spawn } from 'node:child_process';
 
-const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const CHROME =
+  process.env.OV_CHROME ??
+  (process.platform === 'win32'
+    ? 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+    : process.platform === 'darwin'
+      ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+      : '/usr/bin/google-chrome');
 const url = process.argv[2] ?? 'http://localhost:1420/?mode=stress&dense=1';
 const capW = Number(process.env.CAP_W ?? 1920);
 const capH = Number(process.env.CAP_H ?? 1080);
@@ -17,10 +23,11 @@ const port = 9222 + Math.floor(Math.random() * 500);
 const chrome = spawn(CHROME, [
   '--headless=new',
   '--disable-gpu',
+  '--no-sandbox',
   '--hide-scrollbars',
   `--window-size=${capW},${capH}`,
   `--remote-debugging-port=${port}`,
-  `--user-data-dir=${process.env.TEMP}/ov-int-${port}`,
+  `--user-data-dir=${process.env.TEMP ?? '/tmp'}/ov-int-${port}`,
   'about:blank',
 ]);
 
