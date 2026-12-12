@@ -12,6 +12,8 @@ fn main() {
             "machine_settings",
             "save_machine_settings",
             "write_vizstate_snapshot",
+            "now_playing_snapshot",
+            "now_playing_control",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }
