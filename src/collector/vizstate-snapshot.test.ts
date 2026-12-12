@@ -65,6 +65,7 @@ function state(generatedAtMs: number): VizState {
     generatedAtMs,
     run: null,
     runs: [],
+    pinnedRunId: null,
     coordinator: null,
     agents: [],
     branches: [],
@@ -73,6 +74,8 @@ function state(generatedAtMs: number): VizState {
     personActivity: [],
     latestReport: null,
     stats: {
+      agentsRunningInRun: 0,
+      agentsTotalInRun: 0,
       agentsRunning: 0,
       agentsTotal: 0,
       openTasks: 0,

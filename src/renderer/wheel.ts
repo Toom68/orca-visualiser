@@ -104,6 +104,17 @@ interface LabelItem {
   branch: BranchView | null;
 }
 
+/** Project name above a satellite neighbourhood; fades like node labels do. */
+interface GroupLabelView {
+  key: string;
+  sprite: TextSprite | null;
+  epoch: number;
+  vis: number;
+  want: number;
+  lx: number;
+  ly: number;
+}
+
 const MAX_PULSES = 64;
 const MAX_SPARKS = 220;
 const MAX_RECTS = 400;
@@ -198,6 +209,7 @@ export class Wheel {
 
   private workers = new Map<string, NodeView>();
   private satellites = new Map<string, NodeView>();
+  private groupLabels = new Map<string, GroupLabelView>();
   private branches = new Map<string, BranchView>();
   private workerOrder: NodeView[] = [];
   private satelliteOrder: NodeView[] = [];
@@ -360,6 +372,7 @@ export class Wheel {
   reset(): void {
     this.workers.clear();
     this.satellites.clear();
+    this.groupLabels.clear();
     this.branches.clear();
     this.workerOrder = [];
     this.satelliteOrder = [];
@@ -485,6 +498,11 @@ export class Wheel {
     this.syncNodes(this.satellites, this.satelliteOrder, agents, 'agent', first);
     this.workerOrder = this.workerOrder.filter((v) => !v.leaving);
     this.satelliteOrder = this.satelliteOrder.filter((v) => !v.leaving);
+    // Satellites cluster by project: stable-sort the ring so same-project
+    // agents occupy adjacent slots and the group arcs read as neighbourhoods.
+    this.satelliteOrder.sort(
+      (a, b) => this.satelliteProjectKey(a).localeCompare(this.satelliteProjectKey(b)) || a.id.localeCompare(b.id),
+    );
     this.syncBranches(state.branches, first);
     this.recomputeNodeSize();
 
@@ -556,7 +574,7 @@ export class Wheel {
           v.mix = 0;
           v.flash = Math.max(v.flash, 0.9);
         }
-        const labelChanged = v.data.model !== data.model || v.data.title !== data.title || v.data.currentTaskTitle !== data.currentTaskTitle || v.data.stall?.detail !== data.stall?.detail;
+        const labelChanged = v.data.model !== data.model || v.data.title !== data.title || v.data.currentTaskTitle !== data.currentTaskTitle || v.data.stall?.detail !== data.stall?.detail || v.data.project !== data.project;
         v.data = data;
         if (labelChanged) v.label.epoch = 0;
         if (v.monoEpoch && v.data.model !== data.model) v.monoEpoch = 0;
@@ -621,6 +639,34 @@ export class Wheel {
     }
   }
 
+  private satelliteProjectKey(v: NodeView): string {
+    return (v.data.project ?? v.data.repo ?? 'other').toLowerCase();
+  }
+
+  private satelliteProjectLabel(v: NodeView): string {
+    return v.data.project ?? v.data.repo ?? 'other';
+  }
+
+  /** Contiguous same-project runs along the satellite ring, in ring order. */
+  private satelliteGroups(): { key: string; label: string; a0: number; a1: number; count: number }[] {
+    const groups: { key: string; label: string; a0: number; a1: number; count: number }[] = [];
+    for (const v of this.satelliteOrder) {
+      if (v.leaving || v.appear <= 0.05) {
+        continue;
+      }
+      const key = this.satelliteProjectKey(v);
+      const angle = v.angle + this.rotS;
+      const last = groups[groups.length - 1];
+      if (last && last.key === key) {
+        last.a1 = Math.max(last.a1, angle);
+        last.count++;
+        continue;
+      }
+      groups.push({ key, label: this.satelliteProjectLabel(v), a0: angle, a1: angle, count: 1 });
+    }
+    return groups;
+  }
+
   private rebuildLabelOrder(): void {
     const items: LabelItem[] = [];
     const stalled: NodeView[] = [];
@@ -666,7 +712,7 @@ export class Wheel {
         case 'task_failed':
         case 'report':
         case 'state_changed': {
-          const v = ev.agentId ? this.workers.get(ev.agentId) : undefined;
+          const v = ev.agentId ? this.workers.get(ev.agentId) ?? this.satellites.get(ev.agentId) : undefined;
           if (v) v.flash = Math.max(v.flash, ev.type === 'stall_detected' ? 1 : 0.8);
           else if (ev.agentId && this.state?.coordinator?.id === ev.agentId) this.hubFlash = 1;
           break;
@@ -1015,15 +1061,37 @@ export class Wheel {
     ctx.globalAlpha = 1;
   }
 
+  /** Pinning a run scopes the view: unaffiliated agents dim rather than vanish. */
+  private satelliteDim(): number {
+    return this.state?.pinnedRunId ? 0.42 : 1;
+  }
+
   private drawSatellites(ctx: CanvasRenderingContext2D): void {
+    const dim = this.satelliteDim();
+
+    // A hairline arc under each same-project neighbourhood — the honest
+    // reading of "these agents belong to one checkout", with no fake links.
+    const groups = this.satelliteGroups();
+    if (groups.length > 0) {
+      const arcs = new DotBatch(this.bs);
+      const slot = TAU / Math.max(1, this.satelliteOrder.length);
+      for (const g of groups) {
+        const pad = slot * 0.28;
+        arcs.arc(this.cx, this.cy, this.rs + 3.5, g.a0 - pad, g.a1 + pad, { spacing: 4.6, size: 1.3 });
+      }
+      ctx.fillStyle = PAPER_HEX;
+      ctx.globalAlpha = 0.16 * dim;
+      arcs.fill(ctx);
+    }
+
     for (const v of this.satellites.values()) {
       this.place(v, this.rotS);
       if (v.alpha <= 0.02) continue;
       const sprite = this.sprites.halftoneDisc(v.r, v.density * 0.72, PAPER_HEX);
       const vis = visibilityForState(v.to);
-      ctx.globalAlpha = v.alpha * Math.min(1, vis * 0.78 + v.flash * 0.22);
+      ctx.globalAlpha = v.alpha * dim * Math.min(1, vis * 0.78 + v.flash * 0.22);
       ctx.drawImage(sprite.canvas, v.x - sprite.w / 2, v.y - sprite.h / 2, sprite.w, sprite.h);
-      this.drawStateMark(ctx, v.x, v.y, v.r, v.to, v.alpha);
+      this.drawStateMark(ctx, v.x, v.y, v.r, v.to, v.alpha * dim);
       if (v.id === this.selectedId) this.strokeSelection(ctx, v.x, v.y, v.r, v.alpha);
     }
     ctx.globalAlpha = 1;
@@ -1454,8 +1522,11 @@ export class Wheel {
     const lw = clamp(spacing * 1.3, 100, 150);
     if (v.kind === 'agent') {
       const name = truncate(modelLabel(v.data), 20);
+      const project = v.data.project ?? v.data.repo;
       v.label.a = this.sprites.text(name, { font: ui(500, Math.max(8, fsT - 2)), color: LABEL_DIM, plate: true, plateColor: PLATE, align: 'center', maxWidth: 110 });
-      v.label.b = null;
+      v.label.b = project
+        ? this.sprites.text(truncate(project, 20), { font: mono(500, Math.max(8, fsT - 3)), color: FAINT_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: 110 })
+        : null;
       v.label.c = null;
     } else if (v.data.stall) {
       v.label.a = this.sprites.text(`Stall: ${modelLabel(v.data)}`, { font: ui(700, fsM), color: STALL_HEX, plate: true, plateColor: PLATE_STALL, plateBorder: 'rgba(255,92,31,0.5)', align: 'center', maxWidth: 190 });
@@ -1560,6 +1631,50 @@ export class Wheel {
         bv.ly = y0;
       }
     }
+
+    // Project names sit just outside the satellite neighbourhood arcs. They
+    // yield to node labels: a busy wheel keeps agent names and drops these.
+    const seen = new Set<string>();
+    this.satelliteGroups().forEach((g, index) => {
+      const viewKey = `${g.key}@${index}`;
+      seen.add(viewKey);
+      let gl = this.groupLabels.get(viewKey);
+      if (!gl) {
+        gl = { key: viewKey, sprite: null, epoch: 0, vis: 0, want: 0, lx: 0, ly: 0 };
+        this.groupLabels.set(viewKey, gl);
+      }
+      if (gl.epoch !== this.epoch) {
+        gl.sprite = this.sprites.text(truncate(g.label, 22), {
+          font: mono(500, 9),
+          color: FAINT_HEX,
+          plate: true,
+          plateColor: PLATE,
+          align: 'center',
+        });
+        gl.epoch = this.epoch;
+      }
+      const a = gl.sprite;
+      if (!a) {
+        gl.want = 0;
+        return;
+      }
+      const mid = (g.a0 + g.a1) / 2;
+      const lr = this.rs + 18;
+      const x0 = cx + Math.cos(mid) * lr - a.w / 2;
+      const y0 = cy + Math.sin(mid) * lr - a.h / 2;
+      const inside = x0 > 2 && x0 + a.w < this.cssW - 2 && y0 > 2 && y0 + a.h < this.cssH - 2;
+      gl.want = inside && !this.hits(x0, y0, x0 + a.w, y0 + a.h) ? 1 : 0;
+      if (gl.want) {
+        this.pushRect(x0, y0, x0 + a.w, y0 + a.h);
+        gl.lx = x0;
+        gl.ly = y0;
+      }
+    });
+    for (const [viewKey, gl] of this.groupLabels) {
+      if (!seen.has(viewKey)) {
+        gl.want = 0;
+      }
+    }
   }
 
   private drawLabels(ctx: CanvasRenderingContext2D, dt: number): void {
@@ -1572,9 +1687,20 @@ export class Wheel {
       if (!a) continue;
       const b = v.label.b;
       const w = Math.max(a.w, b?.w ?? 0);
-      ctx.globalAlpha = v.labelVis * v.alpha * (v.kind === 'agent' ? 0.8 : 1);
+      ctx.globalAlpha = v.labelVis * v.alpha * (v.kind === 'agent' ? 0.8 * this.satelliteDim() : 1);
       ctx.drawImage(a.canvas, v.lx + (w - a.w) / 2, v.ly, a.w, a.h);
       if (b) ctx.drawImage(b.canvas, v.lx + (w - b.w) / 2, v.ly + a.h - 2, b.w, b.h);
+    }
+    for (const [viewKey, gl] of this.groupLabels) {
+      gl.vis = damp(gl.vis, gl.want, gl.want ? 6 : 10, dt);
+      if (gl.vis < 0.02) {
+        if (gl.want === 0) this.groupLabels.delete(viewKey);
+        continue;
+      }
+      const a = gl.sprite;
+      if (!a) continue;
+      ctx.globalAlpha = gl.vis * 0.8 * this.satelliteDim();
+      ctx.drawImage(a.canvas, gl.lx, gl.ly, a.w, a.h);
     }
     for (const br of this.branches.values()) {
       const want = br.want === 1 && !br.leaving ? 1 : 0;

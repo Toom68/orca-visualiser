@@ -221,8 +221,28 @@ export function workerShowAt(dispatchId: string, elapsedMs: number): OrcaWorkerS
   };
 }
 
+interface DemoSatelliteSpec {
+  handle: string;
+  agentIdentity: string;
+  project: string;
+  worktree: string;
+  title: string;
+  /** Loop ms when the satellite appears; 0 means always live. */
+  introMs: number;
+  /** Output cadence: recently active reads as working, quiet reads as idle. */
+  quiet: boolean;
+}
+
+/** Agents on this machine that the demo run does not own — the satellite ring. */
+const DEMO_SATELLITES: DemoSatelliteSpec[] = [
+  { handle: 'term_sat_000001', agentIdentity: 'claude', project: 'rshunter', worktree: 'rshunter', title: 'RSHunter map pass', introMs: 0, quiet: false },
+  { handle: 'term_sat_000002', agentIdentity: 'devin', project: 'rshunter', worktree: 'rshunter', title: 'RSHunter devin follow-up', introMs: 12_000, quiet: true },
+  { handle: 'term_sat_000003', agentIdentity: 'codex', project: 'portfolio-site', worktree: 'portfolio-site', title: 'Codex on the portfolio site', introMs: 0, quiet: true },
+  { handle: 'term_sat_000004', agentIdentity: 'devin', project: 'hell-bass', worktree: 'hell-bass', title: 'Bass patch notes', introMs: 40_000, quiet: false },
+];
+
 export function terminalsAt(elapsedMs: number, nowMs: number): OrcaTerminal[] {
-  return introducedWorkers(elapsedMs).map((worker) => {
+  const runTerminals: OrcaTerminal[] = introducedWorkers(elapsedMs).map((worker) => {
     const state = workerStateAt(worker, elapsedMs);
     return {
       handle: worker.terminal,
@@ -241,6 +261,26 @@ export function terminalsAt(elapsedMs: number, nowMs: number): OrcaTerminal[] {
       environmentName: 'local',
     };
   });
+  const satellites: OrcaTerminal[] = DEMO_SATELLITES.filter((sat) => elapsedMs >= sat.introMs).map((sat, index) => {
+    const worktreePath = `C:/Users/tomy/orca/projects/${sat.project}`;
+    return {
+      handle: sat.handle,
+      agentIdentity: sat.agentIdentity,
+      worktreeId: `sat_${index}::${worktreePath}`,
+      worktreePath,
+      title: sat.title,
+      branch: 'refs/heads/main',
+      connected: true,
+      executionHostId: 'local',
+      lastOutputAt: sat.quiet ? nowMs - 300_000 : nowMs - 4_000,
+      ptyId: `sat_${index}::${worktreePath}@@1`,
+      incarnationId: 'inc_1',
+      paneKey: `demo-sat-${index + 1}:${sat.handle}`,
+      environmentId: 'local',
+      environmentName: 'local',
+    };
+  });
+  return [...runTerminals, ...satellites];
 }
 
 export function dispatchShowAt(taskId: string, elapsedMs: number): OrcaDispatchShow | null {

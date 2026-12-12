@@ -274,6 +274,7 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
     liveness: 'live',
     host: 'local',
     repo: 'orca-visualiser',
+    project: 'orca-visualiser',
     workspace: null,
     worktreeId: null,
     worktreePath: null,
@@ -424,11 +425,25 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
     }
 
     satellites = [];
-    for (let i = 0; i < 3; i++) {
-      const s = baseNode(`sat${i + 1}`, 'agent', i === 1 ? 'claude' : 'devin', i === 1 ? 'Claude Sonnet 5.5' : 'SWE-2.1 Fast', now);
-      s.title = ['Polish github profile', 'Council review', 'Roblox data check'][i]!;
-      s.state = i === 0 ? 'working' : i === 1 ? 'idle' : 'done';
-      s.repo = ['project-portfolio', 'ram-borrower', 'profitroblox'][i]!;
+    const SATELLITE_SPECS: { title: string; agent: AgentKind; model: string | null; state: AgentState; project: string; branch: string }[] = [
+      { title: 'Polish github profile', agent: 'devin', model: 'SWE-2.1 Fast', state: 'working', project: 'project-portfolio', branch: 'main' },
+      { title: 'Council review', agent: 'claude', model: 'Claude Sonnet 5.5', state: 'idle', project: 'ram-borrower', branch: 'review' },
+      { title: 'Roblox data check', agent: 'devin', model: 'SWE-2.1 Fast', state: 'working', project: 'profitroblox', branch: 'anchovy' },
+      { title: 'Portfolio captions', agent: 'codex', model: null, state: 'working', project: 'project-portfolio', branch: 'main' },
+      { title: 'Anchovy scrape', agent: 'devin', model: 'SWE-2.1 Fast', state: 'idle', project: 'profitroblox', branch: 'main' },
+    ];
+    for (const [i, spec] of SATELLITE_SPECS.entries()) {
+      const s = baseNode(`t:term_sat${i + 1}`, 'agent', spec.agent, spec.model, now);
+      s.title = spec.title;
+      s.state = spec.state;
+      s.repo = spec.project;
+      s.project = spec.project;
+      s.workspace = spec.branch;
+      s.worktreePath = `C:/Users/ben/orca/workspaces/${spec.project}/${spec.branch}`;
+      s.worktreeId = `sat_${i}::${s.worktreePath}`;
+      s.branch = `refs/heads/${spec.branch}`;
+      s.terminal = `term_sat${i + 1}`;
+      s.paneKey = `sat-tab-${i + 1}:sat-leaf-${i + 1}`;
       satellites.push(s);
     }
 
@@ -663,6 +678,7 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
       generatedAtMs: now,
       run,
       runs: RUNS,
+      pinnedRunId: null,
       coordinator: { ...coordinator },
       agents: [...workers.map((w) => ({ ...w.node, tools: w.node.tools ? { ...w.node.tools } : null, tokens: w.node.tokens ? { ...w.node.tokens } : null, stall: w.node.stall ? { ...w.node.stall } : null })), ...satellites.map((s) => ({ ...s }))],
       branches: branches.map((b) => ({ ...b })),
@@ -671,6 +687,8 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
       personActivity: [],
       latestReport: latestReport ? { ...latestReport } : null,
       stats: {
+        agentsRunningInRun: workers.filter((w) => w.node.state === 'working').length,
+        agentsTotalInRun: workers.length,
         agentsRunning: running,
         agentsTotal: all.length,
         openTasks: taskList.filter((t) => t.status === 'pending' || t.status === 'running').length,

@@ -76,10 +76,10 @@ export function buildStage(root: HTMLElement): StageRefs {
   </header>
 
   <div class="arena-frame"></div>
-  <div class="wheel-wrap"><canvas class="wheel-canvas" role="img" aria-label="Agent wheel: orchestrator node in the centre, workers on the inner ring, branches on the outer ring"></canvas><div class="music-host"></div></div>
+  <div class="wheel-wrap"><canvas class="wheel-canvas" role="img" aria-label="Agent wheel: orchestrator node in the centre, workers on the inner ring, unaffiliated agents clustered by project on the satellite ring, branches on the outer ring"></canvas><div class="music-host"></div></div>
 
   <section class="col-left" aria-label="Run counters">
-    <h2 class="cap">Run wheel <span class="cap-sub" data-wheel-sub></span></h2>
+    <h2 class="cap">Machine wheel <span class="cap-sub" data-wheel-sub></span></h2>
     <dl class="stats">
       ${STAT_DEFS.map(
         (s) => `<div class="stat" data-stat="${s.key}" data-tone="${s.tone}"><dt class="stat-l">${s.label}</dt><dd class="stat-v"><span class="num">n/a</span></dd><dd class="stat-sub"></dd></div>`,
