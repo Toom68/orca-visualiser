@@ -19,7 +19,7 @@ import {
 import { diffStates } from './diff';
 import { parseModelsList, type ModelCatalog } from './models';
 import { createVizStateSnapshotter } from './vizstate-snapshot';
-import { buildState, type NormalizeRaw } from './normalize';
+import { buildState, type EnvHealth, type NormalizeRaw } from './normalize';
 import {
   ParseError,
   parseAgentsSource,
@@ -199,6 +199,10 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
   const environmentsData: { value: OrcaEnvironment[] } = { value: [] };
   /** Last-good terminal rows per saved environment, keyed by env id. */
   const remoteTerminalsByEnv = new Map<string, OrcaTerminal[]>();
+  /** Last-good `diagnostics memory` answer per saved environment, keyed by env id. */
+  const remoteMemoryByEnv = new Map<string, { memory: OrcaMemory; observedAtMs: number }>();
+  /** Reachability of each saved environment from the last remote poll. */
+  const envHealth = new Map<string, EnvHealth>();
   const dispatchShows = new Map<string, OrcaDispatchShow>();
   const dispatchShowMisses = new Map<string, number>();
   const gitStats = new Map<string, GitStatsRaw | null>();
@@ -436,10 +440,27 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
     }
   }
 
+  /**
+   * True when the worker record names a non-local host. Such workspaces live on
+   * that host's filesystem — polling local git or the local Devin database for
+   * them would attribute the wrong machine's data.
+   */
+  function workerIsRemote(worker: OrcaWorker): boolean {
+    const hosts = [
+      dispatchShows.get(worker.taskId)?.hostId,
+      workerShows.get(worker.dispatchId)?.host,
+      worker.host,
+    ];
+    return hosts.some((host) => Boolean(host && host !== 'local' && host !== 'unknown'));
+  }
+
   function collectWorktreePaths(): string[] {
     const paths = new Map<string, string>();
     for (const workers of workersByRun.values()) {
       for (const worker of workers) {
+        if (workerIsRemote(worker)) {
+          continue;
+        }
         const path = splitWorktreePath(worker.workspace);
         if (path) {
           paths.set(normalizePathKey(path), path);
@@ -487,6 +508,9 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
     for (const workers of workersByRun.values()) {
       for (const worker of workers) {
         dispatchIds.add(worker.dispatchId);
+        if (workerIsRemote(worker)) {
+          continue;
+        }
         const path = splitWorktreePath(worker.workspace);
         if (path) {
           worktreePaths.push(path);
@@ -608,6 +632,16 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
         remoteTerminalsByEnv.delete(envId);
       }
     }
+    for (const envId of [...remoteMemoryByEnv.keys()]) {
+      if (!liveIds.has(envId)) {
+        remoteMemoryByEnv.delete(envId);
+      }
+    }
+    for (const envId of [...envHealth.keys()]) {
+      if (!liveIds.has(envId)) {
+        envHealth.delete(envId);
+      }
+    }
   }
 
   async function pollRemoteTerminals(): Promise<void> {
@@ -615,28 +649,50 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
     if (environments.length === 0) {
       return;
     }
-    // Remote terminals live on their host's Orca; query each saved environment
-    // and tolerate unreachable ones — last-good rows stay until the env itself
-    // disappears from `environment list`.
+    // Remote terminals and memory live on their host's Orca; every saved
+    // environment is queried in parallel (the bridge queue bounds concurrency)
+    // and unreachable ones are tolerated — last-good rows stay until the env
+    // itself disappears from `environment list`, and envHealth records who
+    // actually answered so the wheel can mark last-known data honestly.
     let firstError: unknown = null;
-    let succeeded = 0;
-    for (const environment of environments.slice(0, 8)) {
-      try {
-        const result = await callBridge(() => bridge.readSource({ source: 'terminals', environment: environment.id }));
-        remoteTerminalsByEnv.set(
-          environment.id,
-          parseSourceResult(result, parseTerminalsSource, 'terminals').map((terminal) => ({
-            ...terminal,
-            environmentId: environment.id,
-            environmentName: environment.name,
-          })),
-        );
-        succeeded += 1;
-      } catch (error) {
-        firstError ??= error;
-      }
-    }
-    if (succeeded === 0 && firstError) {
+    const results = await Promise.all(
+      environments.slice(0, 8).map(async (environment) => {
+        let envError: unknown = null;
+        let answered = false;
+        try {
+          const result = await callBridge(() => bridge.readSource({ source: 'terminals', environment: environment.id }));
+          remoteTerminalsByEnv.set(
+            environment.id,
+            parseSourceResult(result, parseTerminalsSource, 'terminals').map((terminal) => ({
+              ...terminal,
+              environmentId: environment.id,
+              environmentName: environment.name,
+            })),
+          );
+          answered = true;
+        } catch (error) {
+          envError ??= error;
+          firstError ??= error;
+        }
+        try {
+          const result = await callBridge(() => bridge.readSource({ source: 'memory', environment: environment.id }));
+          const memory = parseSourceResult(result, parseMemorySource, 'memory');
+          remoteMemoryByEnv.set(environment.id, { memory, observedAtMs: memory.collectedAt ?? clock.now() });
+          answered = true;
+        } catch (error) {
+          envError ??= error;
+          firstError ??= error;
+        }
+        const previous = envHealth.get(environment.id);
+        envHealth.set(environment.id, {
+          reachable: answered,
+          lastOkMs: answered ? clock.now() : previous?.lastOkMs ?? null,
+          lastError: answered ? null : errorText(envError),
+        });
+        return answered;
+      }),
+    );
+    if (!results.some(Boolean) && firstError) {
       throw firstError;
     }
   }
@@ -691,6 +747,8 @@ export function createCollector(options: CreateCollectorOptions): VizSource {
       terminals: terminalsData.value,
       environments: environmentsData.value,
       remoteTerminals: [...remoteTerminalsByEnv.values()].flat(),
+      remoteMemory: remoteMemoryByEnv,
+      envHealth,
       dispatchShows,
       memory: memoryData,
       memoryObservedAtMs,

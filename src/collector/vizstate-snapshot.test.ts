@@ -86,6 +86,7 @@ function state(generatedAtMs: number): VizState {
       spend: null,
     },
     ramSeries: [],
+    hosts: [],
     markers: [],
     machine: null,
     sources: {

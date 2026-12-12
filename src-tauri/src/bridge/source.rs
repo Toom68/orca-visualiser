@@ -30,7 +30,7 @@ pub enum SourceRequest {
         limit: Option<i64>,
         environment: Option<String>,
     },
-    Memory,
+    Memory { environment: Option<String> },
     DevinModels,
     GitStats { worktree_path: String },
 }
@@ -175,6 +175,9 @@ pub fn validate_request(req: &SourceRequest) -> bool {
                     .as_deref()
                     .map_or(true, valid_environment_selector)
         }
+        SourceRequest::Memory { environment } => environment
+            .as_deref()
+            .map_or(true, valid_environment_selector),
         SourceRequest::GitStats { worktree_path } => valid_worktree_path(worktree_path),
         _ => true,
     }
@@ -274,7 +277,16 @@ pub fn orca_argv(req: &SourceRequest) -> Option<Vec<String>> {
             argv.push(limit.unwrap_or(160).to_string());
             Some(with_json(argv))
         }
-        SourceRequest::Memory => Some(with_json(orca_base(&["diagnostics", "memory"]))),
+        SourceRequest::Memory { environment } => {
+            let mut argv = vec![
+                "orca".to_string(),
+                "diagnostics".to_string(),
+                "memory".to_string(),
+            ];
+            argv.push("--environment".to_string());
+            argv.push(environment.clone().unwrap_or_else(|| "local".to_string()));
+            Some(with_json(argv))
+        }
         _ => None,
     }
 }
@@ -721,8 +733,20 @@ mod tests {
             ]
         );
         assert_eq!(
-            argv_strings(SourceRequest::Memory),
+            argv_strings(SourceRequest::Memory { environment: None }),
             ["diagnostics", "memory", "--environment", "local", "--json"]
+        );
+        assert_eq!(
+            argv_strings(SourceRequest::Memory {
+                environment: Some("downstairs".into())
+            }),
+            [
+                "diagnostics",
+                "memory",
+                "--environment",
+                "downstairs",
+                "--json"
+            ]
         );
     }
 
@@ -1042,7 +1066,7 @@ mod tests {
             println!("live source=workerShow skipped=no-dispatch-id");
         }
 
-        let memory = read_source_sync(SourceRequest::Memory);
+        let memory = read_source_sync(SourceRequest::Memory { environment: None });
         print_result("memory", &memory);
         let models = read_source_sync(SourceRequest::DevinModels);
         print_result("devinModels", &models);

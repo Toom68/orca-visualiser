@@ -1,4 +1,4 @@
-import { PERSON_NODE_ID, type AgentNode, type AgentState, type BranchNode, type VizEvent, type VizState } from '../shared/contract';
+import { PERSON_NODE_ID, type AgentNode, type AgentState, type BranchNode, type HostInfo, type VizEvent, type VizState } from '../shared/contract';
 import { DotBatch } from './dither';
 import { TAU, angleDelta, clamp, damp, easeInOutCubic, easeOutBack, easeOutCubic, lerp } from './ease';
 import { mono, ui } from './fonts';
@@ -210,6 +210,7 @@ export class Wheel {
   private workers = new Map<string, NodeView>();
   private satellites = new Map<string, NodeView>();
   private groupLabels = new Map<string, GroupLabelView>();
+  private hostById = new Map<string, HostInfo>();
   private branches = new Map<string, BranchView>();
   private workerOrder: NodeView[] = [];
   private satelliteOrder: NodeView[] = [];
@@ -373,6 +374,7 @@ export class Wheel {
     this.workers.clear();
     this.satellites.clear();
     this.groupLabels.clear();
+    this.hostById.clear();
     this.branches.clear();
     this.workerOrder = [];
     this.satelliteOrder = [];
@@ -491,6 +493,7 @@ export class Wheel {
     this.state = state;
     const first = this.firstState;
     this.firstState = false;
+    this.hostById = new Map((state.hosts ?? []).map((host) => [host.id, host]));
 
     const workers = state.agents.filter((a) => a.role === 'worker');
     const agents = state.agents.filter((a) => a.role === 'agent');
@@ -498,10 +501,14 @@ export class Wheel {
     this.syncNodes(this.satellites, this.satelliteOrder, agents, 'agent', first);
     this.workerOrder = this.workerOrder.filter((v) => !v.leaving);
     this.satelliteOrder = this.satelliteOrder.filter((v) => !v.leaving);
-    // Satellites cluster by project: stable-sort the ring so same-project
-    // agents occupy adjacent slots and the group arcs read as neighbourhoods.
+    // Satellites cluster by host, then project: stable-sort the ring so
+    // same-host agents occupy adjacent slots and the group arcs read as
+    // per-host neighbourhoods with project arcs nested inside them.
     this.satelliteOrder.sort(
-      (a, b) => this.satelliteProjectKey(a).localeCompare(this.satelliteProjectKey(b)) || a.id.localeCompare(b.id),
+      (a, b) =>
+        this.satelliteHostSortKey(a).localeCompare(this.satelliteHostSortKey(b)) ||
+        this.satelliteProjectKey(a).localeCompare(this.satelliteProjectKey(b)) ||
+        a.id.localeCompare(b.id),
     );
     this.syncBranches(state.branches, first);
     this.recomputeNodeSize();
@@ -663,6 +670,61 @@ export class Wheel {
         continue;
       }
       groups.push({ key, label: this.satelliteProjectLabel(v), a0: angle, a1: angle, count: 1 });
+    }
+    return groups;
+  }
+
+  /* ------------------------------------------------------------ host info */
+
+  private satelliteHostSortKey(v: NodeView): string {
+    // Local sorts first; remotes order by display name so neighbourhoods are
+    // deterministic between snapshots.
+    return this.hostKeyFor(v.data.hostId) === 'local' ? '' : this.hostNameFor(this.hostKeyFor(v.data.hostId), v.data.host);
+  }
+
+  private hostKeyFor(hostId: string | null | undefined): string {
+    return hostId && hostId !== 'local' ? hostId : 'local';
+  }
+
+  private hostNameFor(hostId: string, fallback: string | null | undefined): string {
+    if (hostId === 'local') return this.hostById.get('local')?.name ?? 'this machine';
+    return this.hostById.get(hostId)?.name ?? fallback ?? hostId;
+  }
+
+  private hostStateFor(hostId: string | null | undefined): HostInfo['state'] {
+    const key = this.hostKeyFor(hostId);
+    if (key === 'local') return 'live';
+    return this.hostById.get(key)?.state ?? 'unreachable';
+  }
+
+  /** Last-known data on a non-live host reads dimmer — still shown, never faked. */
+  private hostDim(hostId: string | null | undefined): number {
+    switch (this.hostStateFor(hostId)) {
+      case 'live':
+        return 1;
+      case 'stale':
+        return 0.55;
+      default:
+        return 0.3;
+    }
+  }
+
+  /** Contiguous same-host runs along the satellite ring, in ring order. */
+  private hostGroups(): { key: string; label: string; state: HostInfo['state']; a0: number; a1: number; count: number }[] {
+    const groups: { key: string; label: string; state: HostInfo['state']; a0: number; a1: number; count: number }[] = [];
+    for (const v of this.satelliteOrder) {
+      if (v.leaving || v.appear <= 0.05) {
+        continue;
+      }
+      const key = this.hostKeyFor(v.data.hostId);
+      const angle = v.angle + this.rotS;
+      const last = groups[groups.length - 1];
+      if (last && last.key === key) {
+        last.a1 = Math.max(last.a1, angle);
+        last.count++;
+        continue;
+      }
+      groups.push({ key, label: this.hostNameFor(key, v.data.host), state: this.hostStateFor(key), a0: angle, a1: angle, count: 1 });
     }
     return groups;
   }
@@ -1084,14 +1146,30 @@ export class Wheel {
       arcs.fill(ctx);
     }
 
+    // One outer arc per host neighbourhood — the shared wheel's honest answer
+    // to "which machine owns these agents". Non-live hosts draw fainter.
+    const hostGroups = (this.state?.hosts?.length ?? 0) > 1 ? this.hostGroups() : [];
+    if (hostGroups.some((g) => g.key !== 'local')) {
+      const slot = TAU / Math.max(1, this.satelliteOrder.length);
+      for (const g of hostGroups) {
+        const pad = slot * 0.44;
+        const arcs = new DotBatch(this.bs);
+        arcs.arc(this.cx, this.cy, this.rs + 8.5, g.a0 - pad, g.a1 + pad, { spacing: 5.4, size: 1.5 });
+        ctx.fillStyle = PAPER_HEX;
+        ctx.globalAlpha = (g.state === 'live' ? 0.3 : g.state === 'stale' ? 0.16 : 0.09) * dim;
+        arcs.fill(ctx);
+      }
+    }
+
     for (const v of this.satellites.values()) {
       this.place(v, this.rotS);
       if (v.alpha <= 0.02) continue;
+      const hdim = this.hostDim(v.data.hostId);
       const sprite = this.sprites.halftoneDisc(v.r, v.density * 0.72, PAPER_HEX);
       const vis = visibilityForState(v.to);
-      ctx.globalAlpha = v.alpha * dim * Math.min(1, vis * 0.78 + v.flash * 0.22);
+      ctx.globalAlpha = v.alpha * dim * hdim * Math.min(1, vis * 0.78 + v.flash * 0.22);
       ctx.drawImage(sprite.canvas, v.x - sprite.w / 2, v.y - sprite.h / 2, sprite.w, sprite.h);
-      this.drawStateMark(ctx, v.x, v.y, v.r, v.to, v.alpha * dim);
+      this.drawStateMark(ctx, v.x, v.y, v.r, v.to, v.alpha * dim * hdim);
       if (v.id === this.selectedId) this.strokeSelection(ctx, v.x, v.y, v.r, v.alpha);
     }
     ctx.globalAlpha = 1;
@@ -1101,15 +1179,16 @@ export class Wheel {
     const sec = this.time / 1000;
     for (const v of this.workers.values()) {
       if (v.alpha <= 0.02) continue;
+      const hdim = this.hostDim(v.data.hostId);
       const { x, y, r } = v;
       const settle = easeOutCubic(v.mix);
       const residueScale = v.to === 'done' ? lerp(1, 0.82, settle) : v.to === 'failed' ? lerp(1, 0.9, settle) : v.to === 'parked' ? lerp(1, 0.86, settle) : 1;
       const drawR = r * residueScale;
-      const scanActive = !this.reduced && (v.to === 'working' || v.to === 'waiting') && drawR > 5;
+      const scanActive = !this.reduced && hdim >= 1 && (v.to === 'working' || v.to === 'waiting') && drawR > 5;
       const scanPhase = scanActive ? ((((this.time / 1000) / (v.to === 'working' ? 2.35 : 3.8)) + v.phase / TAU) % 1 + 1) % 1 : undefined;
-      const disc = this.sprites.halftoneDisc(drawR, v.density, PAPER_HEX);
+      const disc = this.sprites.halftoneDisc(drawR, v.density * (0.55 + 0.45 * hdim), PAPER_HEX);
       const vis = visibilityForState(v.to);
-      ctx.globalAlpha = v.alpha * Math.min(1, vis + v.flash * 0.32);
+      ctx.globalAlpha = v.alpha * hdim * Math.min(1, vis + v.flash * 0.32);
       ctx.drawImage(disc.canvas, x - disc.w / 2, y - disc.h / 2, disc.w, disc.h);
       if (scanActive && scanPhase !== undefined) {
         const scan = this.sprites.scanlineDisc(drawR, scanPhase, v.to === 'waiting');
@@ -1122,10 +1201,10 @@ export class Wheel {
         v.monoEpoch = this.epoch;
       }
       const m = v.mono;
-      ctx.globalAlpha = v.alpha * Math.min(1, (v.to === 'done' || v.to === 'idle' || v.to === 'unknown' || v.to === 'parked' ? 0.58 : 0.92) + v.flash * 0.3);
+      ctx.globalAlpha = v.alpha * hdim * Math.min(1, (v.to === 'done' || v.to === 'idle' || v.to === 'unknown' || v.to === 'parked' ? 0.58 : 0.92) + v.flash * 0.3);
       ctx.drawImage(m.canvas, x - m.w / 2, y - m.h / 2, m.w, m.h);
-      this.drawStateMark(ctx, x, y, r, v.to, v.mix * v.alpha);
-      if (v.mix < 1) this.drawStateMark(ctx, x, y, r, v.from, (1 - v.mix) * v.alpha);
+      this.drawStateMark(ctx, x, y, r, v.to, v.mix * v.alpha * hdim);
+      if (v.mix < 1) this.drawStateMark(ctx, x, y, r, v.from, (1 - v.mix) * v.alpha * hdim);
       if (v.id === this.selectedId) this.strokeSelection(ctx, x, y, r, v.alpha);
     }
     ctx.globalAlpha = 1;
@@ -1523,9 +1602,10 @@ export class Wheel {
     if (v.kind === 'agent') {
       const name = truncate(modelLabel(v.data), 20);
       const project = v.data.project ?? v.data.repo;
+      const hostTag = this.hostKeyFor(v.data.hostId) !== 'local' ? this.hostNameFor(this.hostKeyFor(v.data.hostId), v.data.host) : null;
       v.label.a = this.sprites.text(name, { font: ui(500, Math.max(8, fsT - 2)), color: LABEL_DIM, plate: true, plateColor: PLATE, align: 'center', maxWidth: 110 });
-      v.label.b = project
-        ? this.sprites.text(truncate(project, 20), { font: mono(500, Math.max(8, fsT - 3)), color: FAINT_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: 110 })
+      v.label.b = project || hostTag
+        ? this.sprites.text(truncate(hostTag ? `${project ?? 'agent'} · ${hostTag}` : project!, 24), { font: mono(500, Math.max(8, fsT - 3)), color: FAINT_HEX, plate: true, plateColor: PLATE, align: 'center', maxWidth: 110 })
         : null;
       v.label.c = null;
     } else if (v.data.stall) {
@@ -1536,7 +1616,9 @@ export class Wheel {
       const align = 'center';
       v.label.a = this.sprites.text(modelLabel(v.data), { font: ui(650, fsM), color: LABEL_MAIN, plate: true, plateColor: PLATE, align, maxWidth: lw, maxLines: 2 });
       const task = taskLabel(v.data);
-      v.label.b = task ? this.sprites.text(task, { font: ui(500, fsT), color: LABEL_DIM, plate: true, plateColor: PLATE, align, maxWidth: lw, maxLines: 1 }) : null;
+      const hostTag = this.hostKeyFor(v.data.hostId) !== 'local' ? this.hostNameFor(this.hostKeyFor(v.data.hostId), v.data.host) : null;
+      const sub = task && hostTag ? `${task} · ${hostTag}` : task ?? hostTag;
+      v.label.b = sub ? this.sprites.text(sub, { font: ui(500, fsT), color: LABEL_DIM, plate: true, plateColor: PLATE, align, maxWidth: lw, maxLines: 1 }) : null;
       v.label.c = null;
     }
     v.label.epoch = this.epoch;
@@ -1632,9 +1714,51 @@ export class Wheel {
       }
     }
 
+    const seen = new Set<string>();
+
+    // Host names sit outside their neighbourhood arc — the coarsest grouping,
+    // placed before project labels so machine identity survives a busy wheel.
+    if ((this.state?.hosts?.length ?? 0) > 1 && this.hostGroups().some((g) => g.key !== 'local')) {
+      this.hostGroups().forEach((g, index) => {
+        const viewKey = `host:${g.key}@${index}`;
+        seen.add(viewKey);
+        let gl = this.groupLabels.get(viewKey);
+        if (!gl) {
+          gl = { key: viewKey, sprite: null, epoch: 0, vis: 0, want: 0, lx: 0, ly: 0 };
+          this.groupLabels.set(viewKey, gl);
+        }
+        if (gl.epoch !== this.epoch) {
+          const suffix = g.state === 'stale' ? ' · stale' : g.state === 'unreachable' ? ' · unreachable' : '';
+          gl.sprite = this.sprites.text(truncate(`${g.label}${suffix}`, 26), {
+            font: mono(600, 9.5),
+            color: DIM_HEX,
+            plate: true,
+            plateColor: PLATE,
+            align: 'center',
+          });
+          gl.epoch = this.epoch;
+        }
+        const a = gl.sprite;
+        if (!a) {
+          gl.want = 0;
+          return;
+        }
+        const mid = (g.a0 + g.a1) / 2;
+        const lr = this.rs + 30;
+        const x0 = cx + Math.cos(mid) * lr - a.w / 2;
+        const y0 = cy + Math.sin(mid) * lr - a.h / 2;
+        const inside = x0 > 2 && x0 + a.w < this.cssW - 2 && y0 > 2 && y0 + a.h < this.cssH - 2;
+        gl.want = inside && !this.hits(x0, y0, x0 + a.w, y0 + a.h) ? 1 : 0;
+        if (gl.want) {
+          this.pushRect(x0, y0, x0 + a.w, y0 + a.h);
+          gl.lx = x0;
+          gl.ly = y0;
+        }
+      });
+    }
+
     // Project names sit just outside the satellite neighbourhood arcs. They
     // yield to node labels: a busy wheel keeps agent names and drops these.
-    const seen = new Set<string>();
     this.satelliteGroups().forEach((g, index) => {
       const viewKey = `${g.key}@${index}`;
       seen.add(viewKey);
@@ -1687,7 +1811,7 @@ export class Wheel {
       if (!a) continue;
       const b = v.label.b;
       const w = Math.max(a.w, b?.w ?? 0);
-      ctx.globalAlpha = v.labelVis * v.alpha * (v.kind === 'agent' ? 0.8 * this.satelliteDim() : 1);
+      ctx.globalAlpha = v.labelVis * v.alpha * this.hostDim(v.data.hostId) * (v.kind === 'agent' ? 0.8 * this.satelliteDim() : 1);
       ctx.drawImage(a.canvas, v.lx + (w - a.w) / 2, v.ly, a.w, a.h);
       if (b) ctx.drawImage(b.canvas, v.lx + (w - b.w) / 2, v.ly + a.h - 2, b.w, b.h);
     }

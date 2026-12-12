@@ -241,6 +241,87 @@ const DEMO_SATELLITES: DemoSatelliteSpec[] = [
   { handle: 'term_sat_000004', agentIdentity: 'devin', project: 'hell-bass', worktree: 'hell-bass', title: 'Bass patch notes', introMs: 40_000, quiet: false },
 ];
 
+/** The paired host the demo advertises — `environment list` returns exactly this. */
+export const DEMO_ENVIRONMENT = { id: 'env-downstairs', name: 'downstairs' };
+
+/** Agents running on the paired host; the env's own `terminal list` reports them. */
+const DEMO_REMOTE_SATELLITES: DemoSatelliteSpec[] = [
+  { handle: 'term_rsat_000001', agentIdentity: 'claude', project: 'attic-mirror', worktree: 'attic-mirror', title: 'Attic index', introMs: 6_000, quiet: false },
+  { handle: 'term_rsat_000002', agentIdentity: 'devin', project: 'nightly-backup', worktree: 'nightly-backup', title: 'Backup sweep', introMs: 18_000, quiet: true },
+  { handle: 'term_rsat_000003', agentIdentity: 'codex', project: 'sensor-lab', worktree: 'sensor-lab', title: 'Sensor replay', introMs: 0, quiet: false },
+];
+
+function remoteWorktreePath(sat: DemoSatelliteSpec): string {
+  return `D:/agents/${sat.project}`;
+}
+
+/** `terminal list --environment <id>` — the paired host's own pane inventory. */
+export function remoteTerminalsAt(elapsedMs: number, nowMs: number): OrcaTerminal[] {
+  return DEMO_REMOTE_SATELLITES.filter((sat) => elapsedMs >= sat.introMs).map((sat, index) => {
+    const worktreePath = remoteWorktreePath(sat);
+    return {
+      handle: sat.handle,
+      agentIdentity: sat.agentIdentity,
+      worktreeId: `rsat_${index}::${worktreePath}`,
+      worktreePath,
+      title: sat.title,
+      branch: 'refs/heads/main',
+      connected: true,
+      executionHostId: DEMO_ENVIRONMENT.id,
+      lastOutputAt: sat.quiet ? nowMs - 300_000 : nowMs - 4_000,
+      ptyId: `rsat_${index}::${worktreePath}@@1`,
+      incarnationId: 'inc_1',
+      paneKey: `demo-rsat-${index + 1}:${sat.handle}`,
+      environmentId: null,
+      environmentName: null,
+    };
+  });
+}
+
+/** `diagnostics memory --environment <id>` — the paired host's own RAM picture. */
+export function remoteMemoryAt(elapsedMs: number, nowMs: number): OrcaMemory {
+  const total = 17_179_869_184; // 16 GB
+  const percent = Math.max(28, Math.min(88, 49 + Math.sin((elapsedMs / DEMO_LOOP_MS) * Math.PI * 2 + 1.3) * 11));
+  const used = Math.round((total * percent) / 100);
+  return {
+    host: {
+      totalMemory: total,
+      freeMemory: total - used,
+      availableMemory: total - used,
+      usedMemory: used,
+      memoryUsagePercent: percent,
+    },
+    app: {
+      memory: Math.round(820_000_000 + Math.sin(elapsedMs / 11_000) * 40_000_000),
+      cpu: 3.1,
+    },
+    worktrees: DEMO_REMOTE_SATELLITES.filter((sat) => elapsedMs >= sat.introMs).map((sat, index) => {
+      const worktreePath = remoteWorktreePath(sat);
+      const memory = Math.round(380_000_000 + index * 54_000_000 + (elapsedMs % 24_000) * 2_400);
+      return {
+        worktreeId: `rsat_${index}::${worktreePath}`,
+        worktreeName: sat.worktree,
+        repoId: `rsat_${index}`,
+        repoName: sat.project,
+        cpu: 0.5 + (index % 3) * 0.4,
+        memory,
+        privateMemory: Math.round(memory * 1.06),
+        sessions: [
+          {
+            sessionId: `demo-rsession-${index + 1}`,
+            paneKey: `demo-rsat-${index + 1}:${sat.handle}`,
+            pid: 31_000 + index,
+            cpu: 0.5 + (index % 3) * 0.4,
+            memory,
+            privateMemory: Math.round(memory * 1.06),
+          },
+        ],
+      };
+    }),
+    collectedAt: nowMs,
+  };
+}
+
 export function terminalsAt(elapsedMs: number, nowMs: number): OrcaTerminal[] {
   const runTerminals: OrcaTerminal[] = introducedWorkers(elapsedMs).map((worker) => {
     const state = workerStateAt(worker, elapsedMs);
@@ -503,6 +584,31 @@ function shellLinesAt(workerIndex: number, elapsedMs: number): string[] {
 }
 
 export function terminalReadAt(terminal: string, cursor: number | null, limit: number, elapsedMs: number): DemoTerminalRead | null {
+  const remoteIndex = DEMO_REMOTE_SATELLITES.findIndex((sat) => sat.handle === terminal);
+  if (remoteIndex >= 0) {
+    const sat = DEMO_REMOTE_SATELLITES[remoteIndex]!;
+    const beats = Math.min(60, Math.floor(Math.max(0, elapsedMs - sat.introMs) / 9_000));
+    const lines: string[] = [`$ orca agent start on ${DEMO_ENVIRONMENT.name}`, `worktree ${sat.worktree} ready`, 'Reading the brief…'];
+    for (let i = 0; i < beats; i++) {
+      lines.push(`$ ${SHELL_BEATS[(i + remoteIndex) % SHELL_BEATS.length]}`);
+      lines.push('  ok');
+    }
+    const newest = lines.length;
+    const start = cursor === null ? Math.max(0, newest - limit) : Math.min(Math.max(0, cursor), newest);
+    const end = Math.min(newest, start + limit);
+    return {
+      handle: terminal,
+      status: 'running',
+      tail: lines.slice(start, end),
+      truncated: start > 0,
+      limited: end < newest,
+      oldestCursor: `${start}`,
+      nextCursor: end < newest ? `${end}` : null,
+      latestCursor: `${newest}`,
+      returnedLineCount: end - start,
+      source: 'stream',
+    };
+  }
   const workerIndex = DEMO_WORKERS.findIndex((worker) => worker.terminal === terminal);
   if (workerIndex < 0 || elapsedMs < DEMO_WORKERS[workerIndex]!.introMs) {
     return {

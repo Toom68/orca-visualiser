@@ -160,6 +160,15 @@ const RUNS: RunInfo[] = [
   { id: 'run_stress_c3', objective: 'Council review of the ram-borrower repository' },
 ];
 
+/** The paired remote host the stress sim drops and rejoins periodically. */
+const REMOTE_HOST_ID = 'env-downstairs';
+const REMOTE_HOST_NAME = 'downstairs';
+/** A paired host that never answers — its lane stays honestly empty. */
+const DEAD_HOST_ID = 'env-attic';
+const DEAD_HOST_NAME = 'attic';
+const REMOTE_CYCLE_MS = 150_000;
+const REMOTE_DOWN_MS = 38_000;
+
 interface Worker {
   node: AgentNode;
   phaseUntil: number;
@@ -196,6 +205,9 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
   let tasks: TaskInfo[] = [];
   let messages: MessageEdge[] = [];
   let ramSeries: RamPoint[] = [];
+  let remoteSeries: RamPoint[] = [];
+  let remoteLastOkAt = 0;
+  let remoteLastRamAt = 0;
   let markers: Marker[] = [];
   let latestReport: Report | null = null;
   let recentSends: number[] = [];
@@ -273,6 +285,7 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
     rawState: null,
     liveness: 'live',
     host: 'local',
+    hostId: 'local',
     repo: 'orca-visualiser',
     project: 'orca-visualiser',
     workspace: null,
@@ -447,6 +460,32 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
       satellites.push(s);
     }
 
+    // A second, paired host: its satellites carry their host's identity and
+    // real (simulated) remote memory numbers — spend/git stay n/a.
+    const REMOTE_SATELLITES: { title: string; agent: AgentKind; model: string | null; state: AgentState; project: string; branch: string }[] = [
+      { title: 'Attic index', agent: 'claude', model: 'Claude Sonnet 5.5', state: 'working', project: 'attic-mirror', branch: 'main' },
+      { title: 'Backup sweep', agent: 'devin', model: 'SWE-2.1 Fast', state: 'idle', project: 'nightly-backup', branch: 'main' },
+      { title: 'Sensor replay', agent: 'codex', model: null, state: 'working', project: 'sensor-lab', branch: 'edge' },
+    ];
+    for (const [i, spec] of REMOTE_SATELLITES.entries()) {
+      const s = baseNode(`t:term_rsat${i + 1}`, 'agent', spec.agent, spec.model, now);
+      s.title = spec.title;
+      s.state = spec.state;
+      s.repo = spec.project;
+      s.project = spec.project;
+      s.workspace = spec.branch;
+      s.worktreePath = `D:/agents/${spec.project}/${spec.branch}`;
+      s.worktreeId = `rsat_${i}::${s.worktreePath}`;
+      s.branch = `refs/heads/${spec.branch}`;
+      s.terminal = `term_rsat${i + 1}`;
+      s.paneKey = `rsat-tab-${i + 1}:rsat-leaf-${i + 1}`;
+      s.host = REMOTE_HOST_NAME;
+      s.hostId = REMOTE_HOST_ID;
+      s.memoryBytes = Math.floor(between(0.4, 1.4) * GB);
+      s.cpuPercent = between(2, 35);
+      satellites.push(s);
+    }
+
     branches = [];
     for (let i = 0; i < branchCount; i++) {
       const owner = workers.length ? workers[i % workers.length]! : null;
@@ -479,6 +518,17 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
       ramSeries.push({ atMs: t, usedBytes: used, totalBytes: total, orcaBytes: used * 0.28 + Math.sin(t / 30000) * 0.2 * GB });
     }
     lastRamAt = now;
+
+    remoteSeries = [];
+    const remoteTotal = 16 * GB;
+    let remoteUsed = 7 * GB;
+    for (let t = now - 15 * 60 * 1000; t < now; t += 3000) {
+      remoteUsed += ((8 + Math.sin(t / 52000 + ramPhase) * 2.4) * GB - remoteUsed) * 0.12 + (rng() - 0.5) * 0.3 * GB;
+      remoteUsed = Math.min(remoteTotal * 0.9, Math.max(remoteTotal * 0.25, remoteUsed));
+      remoteSeries.push({ atMs: t, usedBytes: remoteUsed, totalBytes: remoteTotal, orcaBytes: remoteUsed * 0.2 });
+    }
+    remoteLastRamAt = now;
+    remoteLastOkAt = remoteLive(now) ? now : now - REMOTE_DOWN_MS;
 
     pushEvent({ atMs: now, type: 'agent_started', tag: 'START', agentId: coordinator.id, targetId: null, text: `run ${run.id} started` });
     startStall(now);
@@ -654,6 +704,22 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
     if (ramSeries.length > 2400) ramSeries = ramSeries.slice(-2400);
   };
 
+  /** True while the paired remote host answers; drops for a window each cycle. */
+  const remoteLive = (now: number): boolean => (now % REMOTE_CYCLE_MS) < REMOTE_CYCLE_MS - REMOTE_DOWN_MS;
+
+  const sampleRemoteRam = (now: number): void => {
+    if (!remoteLive(now)) return;
+    remoteLastOkAt = now;
+    while (remoteLastRamAt + 3000 <= now) {
+      remoteLastRamAt += 3000;
+      const last = remoteSeries[remoteSeries.length - 1]!;
+      let used = last.usedBytes + ((8 + Math.sin(remoteLastRamAt / 52000 + ramPhase) * 2.4) * GB - last.usedBytes) * 0.12 + (rng() - 0.5) * 0.3 * GB;
+      used = Math.min(last.totalBytes * 0.9, Math.max(last.totalBytes * 0.25, used));
+      remoteSeries.push({ atMs: remoteLastRamAt, usedBytes: used, totalBytes: last.totalBytes, orcaBytes: used * 0.2 });
+    }
+    if (remoteSeries.length > 600) remoteSeries = remoteSeries.slice(-600);
+  };
+
   const sourcesStatus = (now: number): Record<SourceName, SourceStatus> => {
     const names: SourceName[] = ['agents', 'runs', 'workers', 'tasks', 'inbox', 'memory', 'git', 'devin'];
     const out = {} as Record<SourceName, SourceStatus>;
@@ -696,9 +762,45 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
         failedTasks: failed,
         messagesPerMinute: recentSends.length,
         ram: { totalBytes: last.totalBytes, freeBytes: last.totalBytes - last.usedBytes, usedPercent: (last.usedBytes / last.totalBytes) * 100, orcaBytes: last.orcaBytes },
-        spend: { usd: Math.round(spendUsd * 100) / 100, estimated: true, basis: 'synthetic token counts at list price' },
+        spend: { usd: Math.round(spendUsd * 100) / 100, estimated: true, basis: 'synthetic token counts at list price; covers this machine only — remote sessions are not readable' },
       },
       ramSeries: ramSeries.slice(-1200),
+      hosts: (() => {
+        const remoteRam = remoteSeries[remoteSeries.length - 1];
+        const remoteLiveNow = remoteLive(now);
+        return [
+          {
+            id: 'local',
+            name: 'this machine',
+            local: true,
+            state: 'live' as const,
+            lastOkMs: now,
+            detail: null,
+            ram: { totalBytes: last.totalBytes, freeBytes: last.totalBytes - last.usedBytes, usedPercent: (last.usedBytes / last.totalBytes) * 100, orcaBytes: last.orcaBytes },
+            series: ramSeries.slice(-1200),
+          },
+          {
+            id: REMOTE_HOST_ID,
+            name: REMOTE_HOST_NAME,
+            local: false,
+            state: remoteLiveNow ? ('live' as const) : ('stale' as const),
+            lastOkMs: remoteLastOkAt,
+            detail: remoteLiveNow ? null : 'host unreachable',
+            ram: remoteRam ? { totalBytes: remoteRam.totalBytes, freeBytes: remoteRam.totalBytes - remoteRam.usedBytes, usedPercent: (remoteRam.usedBytes / remoteRam.totalBytes) * 100, orcaBytes: remoteRam.orcaBytes } : null,
+            series: remoteSeries.slice(-240),
+          },
+          {
+            id: DEAD_HOST_ID,
+            name: DEAD_HOST_NAME,
+            local: false,
+            state: 'unreachable' as const,
+            lastOkMs: null,
+            detail: 'host unreachable',
+            ram: null,
+            series: [],
+          },
+        ];
+      })(),
       markers: [...markers],
       machine: null,
       sources: sourcesStatus(now),
@@ -710,6 +812,7 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
     const now = Date.now();
     step += 1;
     sampleRam(now);
+    sampleRemoteRam(now);
     stepSim(now);
     emitShell(now);
     if (pendingEvents.length) {

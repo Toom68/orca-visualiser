@@ -115,6 +115,47 @@ describe('stress source', () => {
     expect(shells[shells.length - 1]!.status).toBe('running');
   });
 
+  it('puts a second host on the wheel: remote satellites carry host identity and honest degradation', () => {
+    const { snapshots } = collect({ seed: 5 }, 2000);
+    const s = snapshots[snapshots.length - 1]!;
+    expect(s.hosts.map((h) => h.id)).toEqual(['local', 'env-downstairs', 'env-attic']);
+
+    const local = s.hosts[0]!;
+    expect(local.local).toBe(true);
+    expect(local.state).toBe('live');
+    expect(local.ram).not.toBeNull();
+
+    const attic = s.hosts[2]!;
+    expect(attic.state).toBe('unreachable');
+    expect(attic.ram).toBeNull();
+    expect(attic.series).toEqual([]);
+
+    const remote = s.agents.filter((a) => a.hostId === 'env-downstairs');
+    expect(remote.length).toBe(3);
+    for (const node of remote) {
+      expect(node.host).toBe('downstairs');
+      expect(node.role).toBe('agent');
+      // Remote memory is a real reading; spend/tokens stay n/a — never local guesses.
+      expect(node.memoryBytes).not.toBeNull();
+      expect(node.spendUsd).toBeNull();
+      expect(node.tokens).toBeNull();
+    }
+  });
+
+  it('cycles the remote host between live and stale while keeping its RAM lane honest', () => {
+    const { snapshots } = collect({ seed: 5 }, 150_000);
+    const states = snapshots.map((s) => s.hosts.find((h) => h.id === 'env-downstairs')!.state);
+    expect(states).toContain('live');
+    expect(states).toContain('stale');
+
+    const stale = snapshots.find((s) => s.hosts[1]!.state === 'stale')!;
+    const host = stale.hosts[1]!;
+    // Last-known readings stay co-visible but are marked — never faked live.
+    expect(host.detail).toBe('host unreachable');
+    expect(host.lastOkMs).not.toBeNull();
+    expect(host.lastOkMs!).toBeLessThan(stale.generatedAtMs);
+  });
+
   it('reports no terminal honestly for satellites and unknown ids', () => {
     const source = createStressSource({ seed: 5, agents: 4 });
     const shells: ShellUpdate[] = [];

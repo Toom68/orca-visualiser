@@ -2,6 +2,7 @@ import type { Bridge, DevinDialogueRow, DevinSessionRow, DevinUsageRow, DevinUsa
 import { machineStatusExample } from '../onboarding/machine-examples';
 import type { CollectorClock } from '../collector/collector';
 import {
+  DEMO_ENVIRONMENT,
   DEMO_LOOP_MS,
   DEMO_MODELS_TEXT,
   DEMO_RUN,
@@ -11,6 +12,8 @@ import {
   gitStatsAt,
   memoryAt,
   messagesAt,
+  remoteMemoryAt,
+  remoteTerminalsAt,
   scenarioTime,
   tasksAt,
   terminalReadAt,
@@ -102,9 +105,13 @@ export class FixtureBridge implements Bridge {
         return this.result(envelope({ terminal: read }));
       }
       case 'terminals':
-        return this.result(envelope({ terminals: req.environment ? [] : terminalsAt(time.loopMs, nowMs) }));
+        return this.result(
+          envelope({
+            terminals: req.environment && req.environment !== 'local' ? remoteTerminalsAt(time.loopMs, nowMs) : terminalsAt(time.loopMs, nowMs),
+          }),
+        );
       case 'environments':
-        return this.result(envelope({ environments: [] }));
+        return this.result(envelope({ environments: [DEMO_ENVIRONMENT] }));
       case 'dispatchShow': {
         const show = dispatchShowAt(req.taskId, time.loopMs);
         if (!show) {
@@ -120,7 +127,7 @@ export class FixtureBridge implements Bridge {
         return this.result(envelope({ dispatch: show }));
       }
       case 'memory':
-        return this.result(envelope(memoryAt(time.loopMs, nowMs)), 12);
+        return this.result(envelope(req.environment && req.environment !== 'local' ? remoteMemoryAt(time.loopMs, nowMs) : memoryAt(time.loopMs, nowMs)), 12);
       case 'devinModels':
         return this.result(DEMO_MODELS_TEXT);
       case 'gitStats':

@@ -10,10 +10,12 @@ import {
   type DevinUsageRow,
   type DevinUsageTotal,
   type GitStatsRaw,
+  type HostInfo,
   type MachineStatus,
   type MessageEdge,
   type PersonActivity,
   type RamPoint,
+  type RamStats,
   type Report,
   type SourceName,
   type SourceStatus,
@@ -44,6 +46,10 @@ export interface NormalizeRaw {
   environments?: OrcaEnvironment[];
   /** Terminal rows fetched from each reachable remote environment. */
   remoteTerminals?: OrcaTerminal[];
+  /** Last-good `diagnostics memory` answer per environment, keyed by env id. */
+  remoteMemory?: Record<string, { memory: OrcaMemory; observedAtMs: number }> | Map<string, { memory: OrcaMemory; observedAtMs: number }>;
+  /** Reachability of each saved environment from the last remote poll. */
+  envHealth?: Record<string, EnvHealth> | Map<string, EnvHealth>;
   dispatchShows?: Record<string, OrcaDispatchShow> | Map<string, OrcaDispatchShow>;
   memory?: OrcaMemory | null;
   memoryObservedAtMs?: number | null;
@@ -63,6 +69,16 @@ export interface NormalizeOptions {
   stallTracker?: StallTracker;
   observationStartedAtMs?: number | null;
   sources?: Partial<Record<SourceName, SourceStatus>>;
+}
+
+/** Reachability of one paired environment, observed by the last remote poll round. */
+export interface EnvHealth {
+  /** False when the last poll to this host failed entirely. */
+  reachable: boolean;
+  /** Last time this host answered anything; null when it never has. */
+  lastOkMs: number | null;
+  /** Last poll error text; null while healthy. */
+  lastError: string | null;
 }
 
 interface WorkerGroup {
@@ -657,6 +673,23 @@ function gitForPath(gitStats: NormalizeRaw['gitStats'], path: string | null): Gi
 /** Terminal output fresher than this reads as a working agent; older reads as idle. */
 const TERMINAL_LIVE_MS = 120_000;
 
+/** Whole-host RAM from one `diagnostics memory` answer; null when the host block is incomplete. */
+function ramStatsFor(memory: OrcaMemory | null | undefined): RamStats | null {
+  const host = memory?.host;
+  const totalBytes = host?.totalMemory ?? null;
+  const freeBytes = host?.freeMemory ?? host?.availableMemory ?? null;
+  const usedBytes = host?.usedMemory ?? (totalBytes !== null && freeBytes !== null ? totalBytes - freeBytes : null);
+  if (totalBytes === null || freeBytes === null || usedBytes === null) {
+    return null;
+  }
+  return {
+    totalBytes,
+    freeBytes,
+    usedPercent: host?.memoryUsagePercent ?? (totalBytes > 0 ? (usedBytes / totalBytes) * 100 : 0),
+    orcaBytes: memory?.app?.memory ?? null,
+  };
+}
+
 export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: number, options: NormalizeOptions = {}): VizState {
   const mode = options.mode ?? prev?.mode ?? 'live';
   const agentsInput = raw.agents ?? [];
@@ -735,6 +768,48 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
   const terminalIndex = buildTerminalIndex(raw);
   const terminalByHandle = terminalIndex.byHandle;
 
+  // Per-host lookups: remote memory attribution keys off the env id, and host
+  // state (live/stale/unreachable) decides how last-known data is presented.
+  const remoteMemoryLookups = new Map<string, ReturnType<typeof buildMemoryLookup>>();
+  const remoteMemoryInput = raw.remoteMemory instanceof Map ? [...raw.remoteMemory.entries()] : Object.entries(raw.remoteMemory ?? {});
+  for (const [envId, entry] of remoteMemoryInput) {
+    remoteMemoryLookups.set(envId, buildMemoryLookup(entry.memory));
+  }
+  const prevHostsById = new Map((prev?.hosts ?? []).map((host) => [host.id, host]));
+  const hostStateById = new Map<string, { state: HostInfo['state']; lastOkMs: number | null; detail: string | null }>();
+  hostStateById.set('local', {
+    state: 'live',
+    lastOkMs: raw.memoryObservedAtMs ?? raw.memory?.collectedAt ?? prevHostsById.get('local')?.lastOkMs ?? null,
+    detail: null,
+  });
+  for (const env of environments) {
+    const health = lookup(raw.envHealth, env.id);
+    const mem = lookup(raw.remoteMemory, env.id);
+    const probe = raw.machineStatus?.remotes.environments.find((entry) => entry.id === env.id || entry.name === env.name) ?? null;
+    const lastOkMs = health?.lastOkMs ?? mem?.observedAtMs ?? prevHostsById.get(env.id)?.lastOkMs ?? null;
+    let state: HostInfo['state'];
+    let detail: string | null = null;
+    if (health) {
+      if (health.reachable) {
+        state = 'live';
+      } else {
+        const known = lastOkMs !== null || mem !== undefined || (terminalIndex.remoteByEnv.get(env.id)?.length ?? 0) > 0;
+        state = known ? 'stale' : 'unreachable';
+        detail = health.lastError;
+      }
+    } else if (probe?.probed && probe.state === 'unreachable') {
+      // envHealth absent (remote poll hasn't run yet) but the machine probe
+      // already found this env unreachable — that is a real observation.
+      state = 'unreachable';
+      detail = probe.detail;
+    } else {
+      state = 'live';
+    }
+    hostStateById.set(env.id, { state, lastOkMs, detail });
+  }
+  const hostStateOf = (hostId: string | null | undefined): HostInfo['state'] =>
+    !hostId || hostId === 'local' ? 'live' : hostStateById.get(hostId)?.state ?? 'unreachable';
+
   for (const group of groups) {
     const effective = group.workers.map((worker) => {
       const show = lookup(raw.workerShows, worker.dispatchId) ?? null;
@@ -767,12 +842,10 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
     const representative = pickRepresentative(group, effective);
     const newestWorker = group.workers[0] ?? representative.worker;
     const split = splitWorktreeId(representative.workspace);
-    const relatedAgent = relatedAgentForWorktree(agentsInput, representative.workspace);
-    const session = sessionForDispatchIds(sessions, group.workers.map((worker) => worker.dispatchId));
     const task = taskById.get(newestWorker.taskId) ?? null;
     const representativeTask = taskById.get(representative.worker.taskId) ?? task;
     const representativeDispatch = representativeTask ? lookup(raw.dispatchShows, representativeTask.id) ?? null : null;
-    const { terminal: resolvedTerminal } = resolveWorkerTerminal(
+    const { terminal: resolvedTerminal, env: workerEnv } = resolveWorkerTerminal(
       representative.worker,
       representative.show,
       representativeTask,
@@ -780,17 +853,28 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
       terminalIndex,
       environments,
     );
+    // A worker pinned to another host gets no local Devin/git attribution — the
+    // session database and git worktrees polled here belong to this machine
+    // only. Its memory numbers come from that host's own diagnostics instead.
+    const workerSelectors = remoteHostSelectors(representative.worker, representative.show, representativeDispatch);
+    const workerRemote = workerEnv !== null || workerSelectors.length > 0;
+    const workerHostId = workerEnv?.id ?? (workerRemote ? workerSelectors[0] ?? 'local' : 'local');
+    const relatedAgent = workerRemote ? null : relatedAgentForWorktree(agentsInput, representative.workspace);
+    const session = workerRemote ? null : sessionForDispatchIds(sessions, group.workers.map((worker) => worker.dispatchId));
     const currentTaskTitle = task ? redact(task.title) : null;
     const sessionModel = session ? modelLabel(session.model, models) : null;
     const showModel = representative.show?.model ? modelLabel(representative.show.model, models) : null;
     const model = sessionModel ?? showModel ?? modelFromTitle(relatedAgent?.title ?? null, models);
-    const usage = usageForSession(session?.id ?? null, session?.model ?? null);
-    const git = gitForPath(raw.gitStats, split.path);
+    const usage: SessionUsage = workerRemote
+      ? { tokens: null, tools: null, spendUsd: null, usageByModel: new Map() }
+      : usageForSession(session?.id ?? null, session?.model ?? null);
+    const git = workerRemote ? null : gitForPath(raw.gitStats, split.path);
     const prevNode = prevNodeById.get(group.id);
     // worker-show's `activity` is the observed truth; the list row's `state`
     // word is the fallback. `ready` means a live retained dispatch, i.e. working.
     const mappedState = representative.waitingOnHuman ? 'waiting' : mapAgentState(representative.activity ?? representative.state);
-    const memoryWorktree = representative.workspace ? memoryLookup.worktreeByKey.get(normalizePathKey(representative.workspace)) : undefined;
+    const workerMemoryLookup = workerRemote ? remoteMemoryLookups.get(workerHostId) ?? null : memoryLookup;
+    const memoryWorktree = representative.workspace && workerMemoryLookup ? workerMemoryLookup.worktreeByKey.get(normalizePathKey(representative.workspace)) : undefined;
     const terminalIdentity = resolvedTerminal?.agentIdentity ?? representative.show?.agentIdentity ?? null;
     const agentKind =
       (representative.worker.agent && representative.worker.agent !== 'unknown' ? representative.worker.agent : null) ??
@@ -817,12 +901,13 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
       rawState: representative.state,
       liveness: representative.liveness,
       host: nodeHost,
+      hostId: workerHostId,
       repo: relatedAgent?.repo ?? memoryWorktree?.repoName ?? null,
       project: relatedAgent?.repo ?? memoryWorktree?.repoName ?? projectNameForPath(split.path),
       workspace: relatedAgent?.workspace ?? memoryWorktree?.worktreeName ?? null,
       worktreeId: representative.workspace,
       worktreePath: split.path,
-      branch: git?.branch || null,
+      branch: git?.branch || resolvedTerminal?.branch || null,
       terminal: resolvedTerminal?.handle ?? representative.terminal ?? group.terminal,
       paneKey: relatedAgent?.paneKey ?? resolvedTerminal?.paneKey ?? representative.show?.paneKey ?? null,
       devinSessionId: session?.id ?? null,
@@ -930,6 +1015,7 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
         rawState: null,
         liveness: null,
         host: coordinatorHost,
+        hostId: coordinatorEnv?.id ?? (coordinatorHost !== 'local' && coordinatorHost !== 'unknown' ? coordinatorHost : 'local'),
         repo: null,
         project: null,
         workspace: null,
@@ -972,11 +1058,15 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
     if (overlapsActiveWorker || (coordinatorDevinSession && agent.orcaSessionId === coordinatorDevinSession.id) || (creatorAgent && agent === creatorAgent)) {
       continue;
     }
-    const directSession = agent.orcaSessionId ? sessions.find((session) => session.id === agent.orcaSessionId) ?? null : null;
-    const usage = usageForSession(directSession?.id ?? null, directSession?.model ?? null);
+    const agentHostId = envMatching(environments, agent.hostId)?.id ?? 'local';
+    const agentRemote = agentHostId !== 'local';
+    const directSession = agentRemote ? null : agent.orcaSessionId ? sessions.find((session) => session.id === agent.orcaSessionId) ?? null : null;
+    const usage = agentRemote
+      ? { tokens: null, tools: null, spendUsd: null, usageByModel: new Map() }
+      : usageForSession(directSession?.id ?? null, directSession?.model ?? null);
     const nodeId = `a:${agent.orcaSessionId ?? agent.paneKey ?? agent.worktreeId ?? agent.workspace ?? 'unknown'}`;
     const prevNode = prevNodeById.get(nodeId);
-    const git = gitForPath(raw.gitStats, split.path);
+    const git = agentRemote ? null : gitForPath(raw.gitStats, split.path);
     const paneTerminal = agent.paneKey ? terminalIndex.byPaneKey.get(agent.paneKey) ?? null : null;
     nodes.push({
       id: nodeId,
@@ -988,6 +1078,7 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
       rawState: agent.state,
       liveness: null,
       host: agent.hostId,
+      hostId: agentHostId,
       repo: agent.repo,
       project: agent.repo ?? projectNameForPath(split.path),
       workspace: agent.workspace,
@@ -1042,9 +1133,12 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
     }
     const split = splitWorktreeId(terminal.worktreeId);
     const worktreePath = terminal.worktreePath ?? split.path;
-    const memoryWorktree =
-      (terminal.worktreeId ? memoryLookup.worktreeByKey.get(normalizePathKey(terminal.worktreeId)) : undefined) ??
-      (worktreePath ? memoryLookup.worktreeByKey.get(normalizePathKey(worktreePath)) : undefined);
+    const satHostId = terminal.environmentId && terminal.environmentId !== 'local' ? terminal.environmentId : 'local';
+    const satLookup = satHostId === 'local' ? memoryLookup : remoteMemoryLookups.get(satHostId) ?? null;
+    const memoryWorktree = satLookup
+      ? (terminal.worktreeId ? satLookup.worktreeByKey.get(normalizePathKey(terminal.worktreeId)) : undefined) ??
+        (worktreePath ? satLookup.worktreeByKey.get(normalizePathKey(worktreePath)) : undefined)
+      : undefined;
     const freshOutput = terminal.lastOutputAt !== null && nowMs - terminal.lastOutputAt < TERMINAL_LIVE_MS;
     const nodeId = `t:${terminal.handle}`;
     const prevNode = prevNodeById.get(nodeId);
@@ -1061,6 +1155,7 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
         (terminal.environmentName && terminal.environmentName !== 'local' ? terminal.environmentName : null) ??
         displayHost(terminal.executionHostId, environments) ??
         'local',
+      hostId: satHostId,
       repo: memoryWorktree?.repoName ?? null,
       project: memoryWorktree?.repoName ?? projectNameForPath(worktreePath),
       workspace: memoryWorktree?.worktreeName ?? (worktreePath ? pathBasename(worktreePath) : null),
@@ -1100,7 +1195,13 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
   }
 
   for (const node of nodes) {
-    const sessionMemory = node.paneKey ? memoryLookup.sessionByPane.get(node.paneKey) : undefined;
+    // Memory belongs to the host that reported it: remote nodes read their
+    // env's diagnostics so a same-named local worktree can't misattribute.
+    const nodeLookup = node.hostId && node.hostId !== 'local' ? remoteMemoryLookups.get(node.hostId) ?? null : memoryLookup;
+    if (!nodeLookup) {
+      continue;
+    }
+    const sessionMemory = node.paneKey ? nodeLookup.sessionByPane.get(node.paneKey) : undefined;
     if (sessionMemory) {
       node.memoryBytes = sessionMemory.sessionMemory;
       node.cpuPercent = sessionMemory.sessionCpu;
@@ -1112,7 +1213,7 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
     const key = normalizePathKey(node.worktreePath);
     const hosted = nodesByWorktree.get(key) ?? [];
     if (hosted.length === 1 && node.worktreeId) {
-      const worktreeMemory = memoryLookup.worktreeByKey.get(normalizePathKey(node.worktreeId));
+      const worktreeMemory = nodeLookup.worktreeByKey.get(normalizePathKey(node.worktreeId));
       if (worktreeMemory) {
         node.memoryBytes = worktreeMemory.memory;
         node.cpuPercent = worktreeMemory.cpu;
@@ -1168,16 +1269,22 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
     }).length;
     node.unhandledMail = unhandled;
     activeWorkerKeys.push(node.id);
-    node.stall = tracker.evaluate({
-      key: node.id,
-      state: context.representative.state,
-      stage: context.representative.stage,
-      liveness: context.representative.liveness,
-      settled: context.representative.settled,
-      agentState: context.relatedAgent?.state ?? null,
-      hasUnhandledMail: unhandled > 0,
-      nowMs,
-    });
+    if (hostStateOf(node.hostId) !== 'live') {
+      // The host stopped answering — the node's last stall verdict is
+      // last-known too, so hold it rather than evaluating frozen inputs.
+      node.stall = prevNodeById.get(node.id)?.stall ?? null;
+    } else {
+      node.stall = tracker.evaluate({
+        key: node.id,
+        state: context.representative.state,
+        stage: context.representative.stage,
+        liveness: context.representative.liveness,
+        settled: context.representative.settled,
+        agentState: context.relatedAgent?.state ?? null,
+        hasUnhandledMail: unhandled > 0,
+        nowMs,
+      });
+    }
   }
   tracker.forgetMissing(activeWorkerKeys);
 
@@ -1261,9 +1368,10 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
     }
     return (acc ?? 0) + node.spendUsd;
   }, null);
+  const remoteNodeSeen = nodes.some((node) => node.hostId !== null && node.hostId !== 'local') || (coordinator !== null && coordinator.hostId !== 'local');
   const spend: SpendEstimate | null = nodeSpendTotal === null || spendCalculation.includedModels.length === 0
     ? null
-    : { usd: nodeSpendTotal, estimated: true, basis: spendCalculation.basis };
+    : { usd: nodeSpendTotal, estimated: true, basis: `${spendCalculation.basis}${remoteNodeSeen ? '; covers this machine only — remote sessions are not readable' : ''}` };
 
   let ramSeries: RamPoint[] = prev ? [...prev.ramSeries] : [];
   const host = raw.memory?.host;
@@ -1296,16 +1404,69 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
     completedTasks,
     failedTasks,
     messagesPerMinute,
-    ram: totalBytes !== null && freeBytes !== null && usedBytes !== null
-      ? {
-          totalBytes,
-          freeBytes,
-          usedPercent: host?.memoryUsagePercent ?? (totalBytes > 0 ? (usedBytes / totalBytes) * 100 : 0),
-          orcaBytes: raw.memory?.app?.memory ?? null,
-        }
-      : null,
+    ram: ramStatsFor(raw.memory),
     spend,
   };
+
+  // Every known host is a first-class lane: local first (its series is the
+  // signature RAM chart), then each paired environment with its own RAM and
+  // series, then host ids claimed by nodes that match no paired env — those
+  // get an honest unreachable lane rather than silently borrowing local data.
+  const hosts: HostInfo[] = [];
+  const localHostState = hostStateById.get('local');
+  hosts.push({
+    id: 'local',
+    name: 'this machine',
+    local: true,
+    state: 'live',
+    lastOkMs: localHostState?.lastOkMs ?? null,
+    detail: null,
+    ram: stats.ram,
+    series: ramSeries,
+  });
+  for (const env of environments) {
+    const entry = lookup(raw.remoteMemory, env.id);
+    const ram = ramStatsFor(entry?.memory ?? null);
+    let series = prevHostsById.get(env.id)?.series ?? [];
+    if (entry && ram) {
+      const atMs = entry.observedAtMs || entry.memory.collectedAt || nowMs;
+      const last = series[series.length - 1];
+      const used = ram.totalBytes - ram.freeBytes;
+      if (!last || last.atMs !== atMs || last.usedBytes !== used) {
+        series = [...series, { atMs, usedBytes: used, totalBytes: ram.totalBytes, orcaBytes: ram.orcaBytes }];
+      }
+    }
+    series = series.slice(-240);
+    const envState = hostStateById.get(env.id);
+    hosts.push({
+      id: env.id,
+      name: env.name,
+      local: false,
+      state: envState?.state ?? 'live',
+      lastOkMs: envState?.lastOkMs ?? null,
+      detail: envState?.detail ?? null,
+      ram,
+      series,
+    });
+  }
+  const claimedHostIds = new Map<string, string>();
+  for (const node of [...nodes, ...(coordinator ? [coordinator] : [])]) {
+    if (node.hostId && node.hostId !== 'local' && !hosts.some((host) => host.id === node.hostId)) {
+      claimedHostIds.set(node.hostId, node.host || node.hostId);
+    }
+  }
+  for (const [hostId, displayName] of claimedHostIds) {
+    hosts.push({
+      id: hostId,
+      name: displayName,
+      local: false,
+      state: 'unreachable',
+      lastOkMs: null,
+      detail: 'not a paired environment on this machine',
+      ram: null,
+      series: [],
+    });
+  }
 
   const markers = prev ? [...prev.markers] : [];
   if (prev) {
@@ -1381,6 +1542,7 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
     latestReport,
     stats,
     ramSeries,
+    hosts,
     markers: markers.slice(-200),
     machine: raw.machineStatus !== undefined ? raw.machineStatus : prev?.machine ?? null,
     sources: sourceStatuses(options.sources, prev),

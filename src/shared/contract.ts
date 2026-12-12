@@ -43,6 +43,8 @@ export interface AgentNode {
   rawState: string | null;
   liveness: string | null;
   host: string;
+  /** Canonical host identity: 'local' or a paired environment id. Null when no host attribution exists (hand-built states). */
+  hostId: string | null;
   repo: string | null;
   /** Project checkout name used to cluster unaffiliated agents (repo name or checkout dir). */
   project: string | null;
@@ -137,6 +139,31 @@ export interface RamStats {
   orcaBytes: number | null;
 }
 
+/**
+ * Freshness of a paired host, as honestly observed from this machine.
+ * `live` answered the last poll; `stale` failed but last-known data still
+ * stands (marked as such, never silently frozen); `unreachable` has never
+ * answered or the paired env itself is gone.
+ */
+export type HostState = 'live' | 'stale' | 'unreachable';
+
+export interface HostInfo {
+  /** 'local' or a paired environment id. */
+  id: string;
+  /** Display name ('this machine' locally, env name remotely). */
+  name: string;
+  local: boolean;
+  state: HostState;
+  /** Last time this host answered any poll; null when it never has. */
+  lastOkMs: number | null;
+  /** Last poll error text; null while healthy. */
+  detail: string | null;
+  /** Whole-host RAM as reported by that host's Orca; null when never observed. */
+  ram: RamStats | null;
+  /** This host's own RAM history; local mirrors `VizState.ramSeries`. */
+  series: RamPoint[];
+}
+
 export interface SpendEstimate {
   usd: number;
   estimated: true;
@@ -214,6 +241,8 @@ export interface VizState {
   latestReport: Report | null;
   stats: Stats;
   ramSeries: RamPoint[];
+  /** Every known host, local first — the units RAM lanes and wheel grouping read. */
+  hosts: HostInfo[];
   markers: Marker[];
   machine: MachineStatus | null;
   sources: Record<SourceName, SourceStatus>;
@@ -332,7 +361,8 @@ export type SourceRequest =
   | { source: 'terminals'; environment?: string }
   | { source: 'environments' }
   | { source: 'terminalRead'; terminal: string; cursor?: number | null; limit?: number; environment?: string }
-  | { source: 'memory' }
+  /** `environment` selects a saved paired Orca server (id or name); absent = local. */
+  | { source: 'memory'; environment?: string }
   | { source: 'devinModels' }
   | { source: 'gitStats'; worktreePath: string };
 

@@ -1,9 +1,10 @@
-import type { Marker, RamPoint, VizState } from '../shared/contract';
+import type { HostInfo, Marker, RamPoint, VizState } from '../shared/contract';
 import { bucketCandles, niceTicks } from './candles';
 import { damp, clamp } from './ease';
 import { mono } from './fonts';
 import { MARKER_HEX } from './palette';
 import { meterFill } from './meter';
+import { formatAgo, formatGb, truncate } from './format';
 
 const GB = 1024 ** 3;
 const LIT = '#d8d6d0';
@@ -25,6 +26,7 @@ export class RamChart {
   private bs = 1;
   private series: readonly RamPoint[] = [];
   private markers: readonly Marker[] = [];
+  private hosts: readonly HostInfo[] = [];
   private loY = 0;
   private hiY = 1;
   private haveRange = false;
@@ -52,12 +54,14 @@ export class RamChart {
   setState(state: VizState): void {
     this.series = state.ramSeries;
     this.markers = state.markers;
+    this.hosts = state.hosts ?? [];
     this.dirty = true;
   }
 
   reset(): void {
     this.series = [];
     this.markers = [];
+    this.hosts = [];
     this.haveRange = false;
     this.dirty = true;
   }
@@ -82,7 +86,12 @@ export class RamChart {
     const padR = Math.max(74, w * 0.09);
     const padT = 10;
     const laneH = Math.max(18, Math.min(26, h * 0.13));
-    const padB = laneH + 14;
+    // Remote hosts each get a coarse lane under the main plot — same time
+    // axis, coarser dots, per-host totals. Unreachable lanes stay honest.
+    const remoteHosts = this.hosts.filter((host) => !host.local).slice(0, 4);
+    const remoteLaneH = remoteHosts.length ? Math.max(13, Math.min(20, h * 0.1)) : 0;
+    const remoteBlock = remoteHosts.length * (remoteLaneH + 5);
+    const padB = laneH + 14 + remoteBlock;
     const plotW = w - padL - padR;
     const plotH = h - padT - padB;
     if (plotW < 20 || plotH < 20) return;
@@ -92,7 +101,8 @@ export class RamChart {
       ctx.fillStyle = 'rgba(163,162,156,0.86)';
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'center';
-      ctx.fillText('n/a, no RAM samples yet', w / 2, h / 2);
+      ctx.fillText('n/a, no RAM samples yet', w / 2, padT + plotH / 2);
+      this.drawRemoteLanes(ctx, remoteHosts, padL, padT + plotH, plotW, remoteLaneH, 0, 1);
       return;
     }
 
@@ -166,13 +176,13 @@ export class RamChart {
       ctx.fillText('total', padL + plotW + 8, y - 9);
     }
 
-    // Time labels on the lane axis.
+    // Time labels on the lane axis, below any remote-host lanes.
     const mins = Math.max(1, Math.round(winMs / 60000));
     ctx.fillStyle = 'rgba(128,128,120,0.92)';
     ctx.textAlign = 'left';
-    ctx.fillText(`${mins} min ago`, padL, padT + plotH + 11);
+    ctx.fillText(`${mins} min ago`, padL, padT + plotH + remoteBlock + 11);
     ctx.textAlign = 'right';
-    ctx.fillText('now', padL + plotW, padT + plotH + 11);
+    ctx.fillText('now', padL + plotW, padT + plotH + remoteBlock + 11);
 
     // LED columns: one per bucket, snapped to the dot grid. Rows are quantized
     // to integer device pixels; a bucket's center is clamped inside the window
@@ -213,8 +223,10 @@ export class RamChart {
       ctx.globalAlpha = 1;
     }
 
+    this.drawRemoteLanes(ctx, remoteHosts, padL, baseY, plotW, remoteLaneH, winStart, nowMs);
+
     // Markers: faint verticals plus a glyph in the lane under the plot.
-    const laneY = padT + plotH + 16 + (laneH - 14) / 2 + 6;
+    const laneY = padT + plotH + remoteBlock + 16 + (laneH - 14) / 2 + 6;
     for (const m of this.markers) {
       if (m.atMs < winStart || m.atMs > nowMs + 1000) continue;
       const x = xOf(m.atMs);
@@ -262,6 +274,110 @@ export class RamChart {
       ctx.fillStyle = this.reduced() ? 'rgba(230,228,223,0.78)' : `rgba(230,228,223,${(0.42 + 0.22 * Math.sin(now / 480)).toFixed(2)})`;
       ctx.fillRect(lx - 2.5, gridY(lastC.close) - 2.5, 5, 5);
     }
+  }
+
+  /**
+   * Coarse per-remote-host RAM lanes under the main plot. Same time axis as the
+   * local chart when it has samples; each lane scales to that host's own total.
+   * Stale lanes dim, unreachable lanes show a bare baseline and n/a — the shape
+   * of "we can't read that machine right now".
+   */
+  private drawRemoteLanes(
+    ctx: CanvasRenderingContext2D,
+    hosts: readonly HostInfo[],
+    padL: number,
+    baseY: number,
+    plotW: number,
+    laneH: number,
+    winStart: number,
+    winEnd: number,
+  ): void {
+    if (!hosts.length || laneH <= 0) return;
+    const pxPitch = Math.max(2, Math.round(3 * this.bs) / this.bs);
+    const dot = Math.max(1, Math.round(1.4 * this.bs)) / this.bs;
+    const colW = Math.max(pxPitch * 2, Math.round(pxPitch * 2 * this.bs) / this.bs);
+    const rows = Math.max(3, Math.floor((laneH - 4) / pxPitch));
+    const nameW = Math.min(96, plotW * 0.34);
+    const laneW = plotW - nameW;
+    const bars = Math.max(12, Math.min(72, Math.floor(laneW / colW)));
+    const laneX0 = padL + nameW;
+    const shareWindow = winEnd - winStart > 1000;
+
+    hosts.forEach((host, i) => {
+      const y0 = baseY + 2 + i * (laneH + 5);
+      const laneBase = y0 + rows * pxPitch;
+      const alpha = host.state === 'stale' ? 0.5 : host.state === 'unreachable' ? 0.32 : 1;
+      ctx.globalAlpha = alpha;
+
+      // Hairline separating this lane from the plot/lane above.
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(padL, Math.round(y0 * this.bs) / this.bs, plotW, Math.max(0.5, 1 / this.bs));
+
+      // Host name (+ health note) on the left, current readout on the right.
+      ctx.font = mono(500, 10);
+      ctx.fillStyle = 'rgba(163,162,156,0.92)';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      const suffix = host.state === 'stale' ? ` · last ok ${formatAgo(host.lastOkMs, Date.now())}` : host.state === 'unreachable' ? ' · unreachable' : '';
+      ctx.fillText(truncate(`${host.name}${suffix}`, Math.max(8, Math.floor(nameW / 6.4))), padL + 2, y0 + laneH / 2 + 1);
+      const usedBytes = host.ram && host.ram.totalBytes !== null ? host.ram.totalBytes - host.ram.freeBytes : null;
+      const readout =
+        host.state === 'unreachable' && usedBytes === null
+          ? 'n/a'
+          : usedBytes !== null && host.ram!.totalBytes !== null
+            ? `${(usedBytes / GB).toFixed(1)} / ${(host.ram!.totalBytes / GB).toFixed(0)} GB`
+            : 'n/a';
+      ctx.font = mono(700, 10);
+      ctx.fillStyle = usedBytes !== null ? 'rgba(230,228,223,0.92)' : 'rgba(163,162,156,0.86)';
+      ctx.fillText(readout, padL + plotW + 8, y0 + laneH / 2 + 1);
+
+      if (!host.series.length) {
+        // No samples ever — the honest lane is a bare dashed baseline.
+        ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+        ctx.setLineDash([2, 4]);
+        ctx.beginPath();
+        ctx.moveTo(laneX0, Math.round(laneBase) + 0.5);
+        ctx.lineTo(laneX0 + laneW, Math.round(laneBase) + 0.5);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+        return;
+      }
+
+      const set = bucketCandles(host.series, bars);
+      const w0 = shareWindow ? winStart : set.start;
+      const w1 = shareWindow ? winEnd : set.end;
+      const wms = Math.max(1, w1 - w0);
+      const xOf = (t: number): number => laneX0 + ((t - w0) / wms) * laneW;
+      const lastPoint = host.series[host.series.length - 1]!;
+      const total = Math.max(lastPoint.totalBytes, host.ram?.totalBytes ?? 0, 0.5 * GB);
+      let lastCol = -Infinity;
+      const cols = Math.max(1, Math.round(colW / pxPitch));
+      for (const c of set.candles) {
+        if (c.t1 < w0 || c.t0 > w1) continue;
+        const mid = clamp((c.t0 + c.t1) / 2, w0, w1);
+        let cx = Math.round(xOf(mid) * this.bs) / this.bs;
+        cx = clamp(cx, laneX0 + colW / 2, laneX0 + laneW - colW / 2);
+        if (cx - lastCol < colW) {
+          cx = lastCol + colW;
+          if (cx > laneX0 + laneW - colW / 2) continue;
+        }
+        lastCol = cx;
+        const { litRows, tailRows } = meterFill(c, 0, total, rows);
+        const x0 = Math.round((cx - (cols * pxPitch) / 2) * this.bs) / this.bs;
+        for (let r = 0; r < litRows + tailRows; r++) {
+          ctx.fillStyle = r < litRows ? LIT : TAIL;
+          const y = Math.round((laneBase - (r + 0.5) * pxPitch) * this.bs) / this.bs - dot / 2;
+          for (let k = 0; k < cols; k++) {
+            const x = x0 + k * pxPitch;
+            if (x + dot > laneX0 + laneW) break;
+            ctx.fillRect(x, y, dot, dot);
+          }
+        }
+      }
+      ctx.globalAlpha = 1;
+    });
+    ctx.globalAlpha = 1;
   }
 
   private glyph(ctx: CanvasRenderingContext2D, kind: Marker['kind'], x: number, y: number, col: string): void {

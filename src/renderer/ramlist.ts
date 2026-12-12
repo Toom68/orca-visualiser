@@ -38,9 +38,12 @@ export function agentRamRows(state: VizState, max = 14): RamAgentList {
       peak = Math.max(peak, bytes);
     }
     const task = taskLabel(a);
+    // A remote agent's bytes were measured on another machine — the row names
+    // that host so the same column never quietly mixes machines.
+    const remote = a.hostId !== null && a.hostId !== 'local' ? a.host : null;
     rows.push({
       id: a.id,
-      name: modelLabel(a),
+      name: remote ? `${modelLabel(a)} · ${remote}` : modelLabel(a),
       task: task && task !== modelLabel(a) ? truncate(task, 26) : null,
       bytes,
       dead,
