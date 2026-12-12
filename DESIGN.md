@@ -196,11 +196,14 @@ Where it lives:
   the now-playing media readout (track/artist — a physical player's display is a
   dot-matrix LCD). Monochrome paper-white; muted amber where the mode badge warns.
   These exceptions apply to those two elements alone — all other text stays clean.
-- **Album artwork** is the one external image that enters the system, and it enters
-  through the print pipeline: downscaled, Bayer-dithered to monochrome paper-white
-  ink on graphite — never displayed in color. Even a hot pink cover becomes a
-  halftone plate. This is the wire-service rule applied to the world: color exists
-  only as signal, and album art is not signal.
+- **Album artwork** is the one external image that enters the system, and the one
+  content exception to the monochrome rule: it enters through the print pipeline
+  as a **CMYK process plate** — four rotated halftone screens (C 15°, M 75°,
+  Y 0°, K 45°) overprinting a paper ground, never a smooth-shaded bitmap. The
+  rosette is the point: the art reads as a printed plate glued to the instrument,
+  not as a glowing thumbnail. The exception is for process-color *content
+  imagery* alone — it does not extend to any signal color elsewhere: states,
+  edges and type keep the chrome's semantics.
 
 Bans:
 

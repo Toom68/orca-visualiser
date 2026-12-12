@@ -25,7 +25,7 @@ import {
   type VizState,
 } from '../shared/contract';
 import { estimateSpend, modelLabel, type ModelCatalog, type UsageTotalLike } from './models';
-import type { OrcaAgent, OrcaInboxMessage, OrcaMemory, OrcaRun, OrcaTask, OrcaWorker, OrcaWorkerShow } from './parse';
+import { agentKindFromSessionId, type OrcaAgent, type OrcaDispatchShow, type OrcaInboxMessage, type OrcaMemory, type OrcaRun, type OrcaTask, type OrcaTerminal, type OrcaWorker, type OrcaWorkerShow } from './parse';
 import { redact } from './redact';
 import { StallTracker } from './stall';
 
@@ -39,6 +39,8 @@ export interface NormalizeRaw {
   messages?: OrcaInboxMessage[];
   inboxByRun?: Record<string, OrcaInboxMessage[]> | Map<string, OrcaInboxMessage[]>;
   workerShows?: Record<string, OrcaWorkerShow> | Map<string, OrcaWorkerShow>;
+  terminals?: OrcaTerminal[];
+  dispatchShows?: Record<string, OrcaDispatchShow> | Map<string, OrcaDispatchShow>;
   memory?: OrcaMemory | null;
   memoryObservedAtMs?: number | null;
   gitStats?: Record<string, GitStatsRaw | null> | Map<string, GitStatsRaw | null>;
@@ -72,6 +74,7 @@ interface EffectiveWorker {
   show: OrcaWorkerShow | null;
   state: string;
   stage: string | null;
+  activity: string | null;
   liveness: string | null;
   terminal: string | null;
   terminalState: string | null;
@@ -87,7 +90,7 @@ interface SessionUsage {
   usageByModel: Map<string, TokenUsage>;
 }
 
-const SOURCE_NAMES: SourceName[] = ['agents', 'runs', 'workers', 'tasks', 'inbox', 'memory', 'git', 'devin'];
+const SOURCE_NAMES: SourceName[] = ['agents', 'runs', 'workers', 'tasks', 'inbox', 'terminals', 'dispatches', 'memory', 'git', 'devin'];
 const trackerByState = new WeakMap<VizState, StallTracker>();
 
 function lookup<T>(input: Record<string, T> | Map<string, T> | undefined, key: string): T | undefined {
@@ -116,6 +119,20 @@ function samePath(left: string | null | undefined, right: string | null | undefi
   return Boolean(left && right && normalizePathKey(left) === normalizePathKey(right));
 }
 
+/**
+ * Path portion of a worktree id with Orca's nested-context encoding removed:
+ * `<repo>::<path>::workspace:<uuid>` and `<repo>::<path>` name the same checkout.
+ * A second `::` is never legal inside a path, so everything after it is encoding.
+ */
+function worktreePathKey(worktreeId: string | null | undefined): string | null {
+  const path = worktreeId ? splitWorktreeId(worktreeId).path : null;
+  if (!path) {
+    return null;
+  }
+  const nested = path.indexOf('::');
+  return normalizePathKey(nested >= 0 ? path.slice(0, nested) : path);
+}
+
 function pathBasename(path: string): string {
   const normalized = path.replace(/\\/g, '/').replace(/\/+$/g, '');
   return normalized.slice(normalized.lastIndexOf('/') + 1) || normalized;
@@ -123,7 +140,7 @@ function pathBasename(path: string): string {
 
 export function mapAgentState(rawState: string | null | undefined): AgentState {
   const state = (rawState ?? '').toLowerCase();
-  if (['running', 'working', 'active', 'busy'].includes(state)) {
+  if (['running', 'working', 'active', 'busy', 'ready'].includes(state)) {
     return 'working';
   }
   if (['starting', 'pending', 'queued', 'dispatched', 'assigned'].includes(state)) {
@@ -349,7 +366,7 @@ function sourceStatuses(rawSources: NormalizeOptions['sources'], prev: VizState 
   return output;
 }
 
-function endpointNodeId(rawEndpoint: string, runId: string | null, byTerminal: Map<string, string>, byDispatch: Map<string, string>): string | null {
+function endpointNodeId(rawEndpoint: string, runId: string | null, byTerminal: Map<string, string>, byDispatch: Map<string, string>, coordinatorPeers: Set<string>): string | null {
   if (rawEndpoint.startsWith('term_')) {
     return byTerminal.get(rawEndpoint) ?? null;
   }
@@ -358,6 +375,11 @@ function endpointNodeId(rawEndpoint: string, runId: string | null, byTerminal: M
   }
   if (rawEndpoint.startsWith('dispatch:')) {
     return byDispatch.get(rawEndpoint.slice('dispatch:'.length)) ?? null;
+  }
+  // A paired coordinator addresses workers as `peer:<conv>` — that is the
+  // run's coordinator node, matching the dispatch creator handle.
+  if (rawEndpoint.startsWith('peer:') && runId && coordinatorPeers.has(rawEndpoint)) {
+    return `run:${runId}`;
   }
   return null;
 }
@@ -376,6 +398,7 @@ function pickRepresentative(group: WorkerGroup, effective: EffectiveWorker[]): E
     show: null,
     state: 'unknown',
     stage: null,
+    activity: null,
     liveness: null,
     terminal: group.terminal,
     terminalState: null,
@@ -385,12 +408,21 @@ function pickRepresentative(group: WorkerGroup, effective: EffectiveWorker[]): E
   };
 }
 
+/**
+ * Worktree ids can differ in nested-context encoding (`id::path::workspace:uuid`
+ * vs `id::path`) even when they name the same checkout, so match on the stripped
+ * path. Several agents can share one worktree; the freshest reporter wins.
+ */
 function relatedAgentForWorktree(agents: OrcaAgent[], worktreeId: string | null): OrcaAgent | null {
-  if (!worktreeId) {
+  const key = worktreePathKey(worktreeId);
+  if (!key) {
     return null;
   }
-  const matches = agents.filter((agent) => agent.worktreeId === worktreeId);
-  return matches.length === 1 ? (matches[0] ?? null) : null;
+  const matches = agents.filter((agent) => worktreePathKey(agent.worktreeId) === key);
+  if (matches.length === 0) {
+    return null;
+  }
+  return matches.reduce((best, agent) => ((agent.updatedAt ?? 0) > (best.updatedAt ?? 0) ? agent : best));
 }
 
 function buildMemoryLookup(memory: OrcaMemory | null | undefined): {
@@ -509,6 +541,8 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
     prevNodeById.set(prev.coordinator.id, prev.coordinator);
   }
 
+  const terminalByHandle = new Map((raw.terminals ?? []).map((terminal) => [terminal.handle, terminal]));
+
   for (const group of groups) {
     const effective = group.workers.map((worker) => {
       const show = lookup(raw.workerShows, worker.dispatchId) ?? null;
@@ -520,12 +554,16 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
       if (['exited', 'dead', 'closed', 'stopped'].includes((terminalState ?? '').toLowerCase()) && !isSettledEffective(state, stage)) {
         state = 'exited';
       }
-      const waitingOnHuman = (show?.waitingOnHuman ?? '').toLowerCase() === 'yes';
+      const agentWait = show?.agentWait;
+      const waitingOnHuman =
+        (show?.waitingOnHuman ?? '').toLowerCase() === 'yes' ||
+        (agentWait !== null && agentWait !== undefined && agentWait !== false);
       return {
         worker,
         show,
         state,
         stage,
+        activity: show?.activity ?? null,
         liveness: show?.liveness ?? worker.liveness,
         terminal: show?.terminal ?? worker.terminal,
         terminalState,
@@ -546,13 +584,22 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
     const usage = usageForSession(session?.id ?? null, session?.model ?? null);
     const git = gitForPath(raw.gitStats, split.path);
     const prevNode = prevNodeById.get(group.id);
-    const mappedState = representative.waitingOnHuman ? 'waiting' : mapAgentState(representative.state);
+    // worker-show's `activity` is the observed truth; the list row's `state`
+    // word is the fallback. `ready` means a live retained dispatch, i.e. working.
+    const mappedState = representative.waitingOnHuman ? 'waiting' : mapAgentState(representative.activity ?? representative.state);
     const memoryWorktree = representative.workspace ? memoryLookup.worktreeByKey.get(normalizePathKey(representative.workspace)) : undefined;
+    const terminalIdentity = representative.terminal ? terminalByHandle.get(representative.terminal)?.agentIdentity ?? null : null;
+    const agentKind =
+      (representative.worker.agent && representative.worker.agent !== 'unknown' ? representative.worker.agent : null) ??
+      (session ? 'devin' : null) ??
+      terminalIdentity ??
+      relatedAgent?.agent ??
+      'unknown';
 
     nodes.push({
       id: group.id,
       role: 'worker',
-      agent: session ? 'devin' : relatedAgent?.agent ?? 'unknown',
+      agent: agentKind,
       model,
       title: currentTaskTitle ?? (relatedAgent?.title ? redact(relatedAgent.title) : null),
       state: mappedState,
@@ -596,32 +643,72 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
     return workerPaths.some((path) => samePath(session.workingDirectory, path));
   }));
   const coordinatorSession = coordinatorCandidates[0] ?? null;
-  const coordinatorUsage = usageForSession(coordinatorSession?.id ?? null, coordinatorSession?.model ?? null);
+
+  // Coordinator identity comes from dispatch provenance: the shallowest
+  // dispatches of this run were created by the coordinator itself. worker-list's
+  // `coordinatedFrom` names the machine that coordinator runs on.
+  const allDispatchShows = raw.dispatchShows instanceof Map ? [...raw.dispatchShows.values()] : Object.values(raw.dispatchShows ?? {});
+  const runDispatches = allDispatchShows.filter((record) => !selectedRunId || !record.runId || record.runId === selectedRunId);
+  const minDepth = runDispatches.reduce((lowest, record) => Math.min(lowest, record.depth ?? Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER);
+  const rootDispatches = runDispatches.filter((record) => (record.depth ?? minDepth) === minDepth);
+  const creatorCounts = new Map<string, number>();
+  for (const record of rootDispatches) {
+    if (record.creatorHandle) {
+      creatorCounts.set(record.creatorHandle, (creatorCounts.get(record.creatorHandle) ?? 0) + 1);
+    }
+  }
+  const creatorHandle = [...creatorCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  const creatorRecord = rootDispatches.find((record) => record.creatorHandle === creatorHandle) ?? rootDispatches[0] ?? null;
+  const creatorAgent = creatorRecord?.creatorOrcaSessionId
+    ? agentsInput.find((agent) => agent.orcaSessionId === creatorRecord.creatorOrcaSessionId) ?? null
+    : creatorRecord?.creatorPaneKey
+      ? agentsInput.find((agent) => agent.paneKey === creatorRecord.creatorPaneKey) ?? null
+      : null;
+  const creatorDevinSession = creatorRecord?.creatorOrcaSessionId ? sessions.find((session) => session.id === creatorRecord.creatorOrcaSessionId) ?? null : null;
+  const creatorTerminal = creatorHandle?.startsWith('term_') ? terminalByHandle.get(creatorHandle) ?? null : null;
+  // `peer:` creators live on a paired host — no local record exists, so the
+  // kind stays honestly unknown rather than guessed.
+  const coordinatorAgent =
+    (creatorAgent && creatorAgent.agent !== 'unknown' ? creatorAgent.agent : null) ??
+    agentKindFromSessionId(creatorRecord?.creatorOrcaSessionId) ??
+    (creatorDevinSession ? 'devin' : null) ??
+    creatorTerminal?.agentIdentity ??
+    (coordinatorSession ? 'devin' : null) ??
+    'unknown';
+  const coordinatorDevinSession = coordinatorSession ?? creatorDevinSession;
+  const coordinatorHost =
+    [...workers.reduce((counts, worker) => {
+      if (worker.coordinatedFrom) {
+        counts.set(worker.coordinatedFrom, (counts.get(worker.coordinatedFrom) ?? 0) + 1);
+      }
+      return counts;
+    }, new Map<string, number>()).entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'local';
+  const coordinatorUsage = usageForSession(coordinatorDevinSession?.id ?? null, coordinatorDevinSession?.model ?? null);
   const coordinatorPrev = prev?.coordinator ?? null;
   const coordinator: AgentNode | null = selectedRun
     ? {
         id: `run:${selectedRun.id}`,
         role: 'coordinator',
-        agent: coordinatorSession ? 'devin' : 'unknown',
-        model: coordinatorSession ? modelLabel(coordinatorSession.model, models) : null,
+        agent: coordinatorAgent,
+        model: (coordinatorDevinSession ? modelLabel(coordinatorDevinSession.model, models) : null) ?? modelFromTitle(creatorAgent?.title ?? null, models),
         title: redact(selectedRun.objective),
         state: nonSettledWorkerExists ? 'working' : 'done',
         rawState: null,
         liveness: null,
-        host: 'local',
+        host: coordinatorHost,
         repo: null,
         workspace: null,
         worktreeId: null,
-        worktreePath: coordinatorSession?.workingDirectory ?? null,
+        worktreePath: coordinatorDevinSession?.workingDirectory ?? null,
         branch: null,
-        terminal: null,
-        paneKey: null,
-        devinSessionId: coordinatorSession?.id ?? null,
+        terminal: creatorHandle?.startsWith('term_') ? creatorHandle : null,
+        paneKey: creatorAgent?.paneKey ?? creatorRecord?.creatorPaneKey ?? null,
+        devinSessionId: coordinatorDevinSession?.id ?? null,
         dispatchIds: [],
         taskIds: [],
         currentTaskTitle: null,
         lastMessage: null,
-        updatedAtMs: coordinatorSession ? coordinatorSession.lastActivityAtSec * 1000 : null,
+        updatedAtMs: coordinatorDevinSession ? coordinatorDevinSession.lastActivityAtSec * 1000 : creatorAgent?.updatedAt ?? null,
         startedAtMs: coordinatorPrev?.startedAtMs ?? nowMs,
         memoryBytes: null,
         cpuPercent: null,
@@ -647,7 +734,7 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
       const context = workerContexts.get(node.id);
       return !context?.representative.settled && node.worktreeId === agent.worktreeId;
     });
-    if (overlapsActiveWorker || (coordinatorSession && agent.orcaSessionId === coordinatorSession.id)) {
+    if (overlapsActiveWorker || (coordinatorDevinSession && agent.orcaSessionId === coordinatorDevinSession.id) || (creatorAgent && agent === creatorAgent)) {
       continue;
     }
     const directSession = agent.orcaSessionId ? sessions.find((session) => session.id === agent.orcaSessionId) ?? null : null;
@@ -730,14 +817,15 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
     }
   }
 
+  const coordinatorPeers = new Set(rootDispatches.map((record) => record.creatorHandle).filter((handle): handle is string => Boolean(handle?.startsWith('peer:'))));
   const prevMessages = new Map((prev?.messages ?? []).map((message) => [message.id, message]));
   const messages: MessageEdge[] = inboxInput.map((message) => {
     const prior = prevMessages.get(message.id);
     return {
       id: message.id,
       type: message.type,
-      fromId: endpointNodeId(message.from, selectedRunId, byTerminal, byDispatch),
-      toId: endpointNodeId(message.to, selectedRunId, byTerminal, byDispatch),
+      fromId: endpointNodeId(message.from, selectedRunId, byTerminal, byDispatch, coordinatorPeers),
+      toId: endpointNodeId(message.to, selectedRunId, byTerminal, byDispatch, coordinatorPeers),
       fromRaw: message.from,
       toRaw: message.to,
       subject: redact(message.subject),
@@ -780,8 +868,11 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
   tracker.forgetMissing(activeWorkerKeys);
 
   const tasks: TaskInfo[] = tasksInput.map((task) => {
-    const owner = workerNodes.find((node) => node.taskIds.includes(task.id));
-    const dispatchId = owner ? owner.dispatchIds[owner.taskIds.indexOf(task.id)] ?? null : null;
+    // task-list's dispatchId is authoritative; fall back to matching a
+    // worker node whose taskIds contain this task.
+    const taskDispatchId = task.dispatchId;
+    const owner = (taskDispatchId ? workerNodes.find((node) => node.dispatchIds.includes(taskDispatchId)) : undefined) ?? workerNodes.find((node) => node.taskIds.includes(task.id));
+    const dispatchId = task.dispatchId ?? (owner ? owner.dispatchIds[owner.taskIds.indexOf(task.id)] ?? null : null);
     return {
       id: task.id,
       title: redact(task.title),

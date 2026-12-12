@@ -168,7 +168,7 @@ export interface Marker {
   label: string;
 }
 
-export type SourceName = 'agents' | 'runs' | 'workers' | 'tasks' | 'inbox' | 'memory' | 'git' | 'devin';
+export type SourceName = 'agents' | 'runs' | 'workers' | 'tasks' | 'inbox' | 'terminals' | 'dispatches' | 'memory' | 'git' | 'devin';
 
 export interface SourceStatus {
   ok: boolean;
@@ -319,6 +319,8 @@ export type SourceRequest =
   | { source: 'tasks'; runId: string }
   | { source: 'inbox'; runId: string; limit: number }
   | { source: 'workerShow'; dispatchId: string }
+  | { source: 'dispatchShow'; taskId: string }
+  | { source: 'terminals' }
   | { source: 'terminalRead'; terminal: string; cursor?: number | null; limit?: number }
   | { source: 'memory' }
   | { source: 'devinModels' }

@@ -200,6 +200,19 @@ class TestBridge implements Bridge {
             attention: [],
             waitingOnHuman: 'no',
           }));
+        case 'terminals':
+          return this.result(envelope({ terminals: [] }));
+        case 'dispatchShow':
+          return this.result(envelope({
+            dispatch: {
+              id: 'ctx_000000000001',
+              task_id: req.taskId,
+              run_id: 'run_000000000001',
+              status: 'running',
+              creator_handle: 'peer:peerconv_test',
+              depth: 1,
+            },
+          }));
         case 'memory':
           return this.result(envelope({
             host: { totalMemory: 1000, freeMemory: 400, availableMemory: 400, usedMemory: 600, memoryUsagePercent: 60 },

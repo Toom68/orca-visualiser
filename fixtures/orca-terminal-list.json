@@ -1,0 +1,58 @@
+{
+  "id": "e358f144-7b4b-45ae-9db3-b190f12fa3d4",
+  "ok": true,
+  "result": {
+    "terminals": [
+      {
+        "handle": "term_b4ce3e98-25b6-416c-9b2d-fd2f684de29b",
+        "ptyId": "89f1b56b-4082-4543-80d7-6f3687767f6e::C:/Users/Ben/orca/workspaces/The-Coffee-Lid-Problem/olh-w3-concepts@@27ac1b28",
+        "incarnationId": "e3b9630b-04b1-44f8-838a-4843876e017c",
+        "orphaned": false,
+        "worktreeId": "89f1b56b-4082-4543-80d7-6f3687767f6e::C:/Users/Ben/orca/workspaces/The-Coffee-Lid-Problem/olh-w3-concepts",
+        "worktreePath": "C:/Users/Ben/orca/workspaces/The-Coffee-Lid-Problem/olh-w3-concepts",
+        "branch": "refs/heads/runs/claude-opus-5-5-high/20261207T104919Z-b21851-w/w7-final",
+        "tabId": "8db07fd5-29f1-400b-872c-7b46911fd5ee",
+        "leafId": "953a14b9-a929-4476-9bcb-a4f05f3a5bf3",
+        "title": "olh-w3-concepts",
+        "connected": true,
+        "writable": true,
+        "lastOutputAt": 1797035709003,
+        "preview": "…",
+        "executionHostId": "local"
+      },
+      {
+        "handle": "term_d7d27d8a-9188-4763-8b47-b91e383b078e",
+        "ptyId": "91a09303-9eff-4846-8339-af3580ba29d8::C:/Users/Ben/orca/workspaces/orca-visualiser/borrow-w-fixpass-identity-resolution-a252@@6d34c789",
+        "incarnationId": "52332b51-21f8-4b83-97f2-2f203fdf801b",
+        "orphaned": false,
+        "worktreeId": "91a09303-9eff-4846-8339-af3580ba29d8::C:/Users/Ben/orca/workspaces/orca-visualiser/borrow-w-fixpass-identity-resolution-a252",
+        "worktreePath": "C:/Users/Ben/orca/workspaces/orca-visualiser/borrow-w-fixpass-identity-resolution-a252",
+        "branch": "refs/heads/ov-fixpass",
+        "tabId": "cbebcc58-76d8-417b-bada-ffe200ca0067",
+        "leafId": "e46ad217-c99a-451b-bda2-0d2d159cb589",
+        "title": "⠼ Devin",
+        "connected": true,
+        "writable": true,
+        "lastOutputAt": 1797046797617,
+        "preview": "…",
+        "executionHostId": "local",
+        "agentIdentity": "devin"
+      }
+    ],
+    "hostScope": {
+      "hostIds": [
+        "local"
+      ],
+      "omittedHostIds": []
+    },
+    "topologyRevisions": {
+      "89f1b56b-4082-4543-80d7-6f3687767f6e::C:/Users/Ben/orca/workspaces/The-Coffee-Lid-Problem/olh-w3-concepts": 91,
+      "91a09303-9eff-4846-8339-af3580ba29d8::C:/Users/Ben/orca/workspaces/orca-visualiser/borrow-w-fixpass-identity-resolution-a252": 16
+    },
+    "totalCount": 2,
+    "truncated": false
+  },
+  "_meta": {
+    "runtimeId": "427e1413-e4a4-4009-b46b-dce9811e97d5"
+  }
+}
