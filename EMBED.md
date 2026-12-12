@@ -110,6 +110,41 @@ attempted:
 }
 ```
 
+## Common pitfalls
+
+- **Path resolution.** The widget fetches `orca-visualiser-embed.css` and
+  `orca-visualiser-embed-fonts.css` relative to the JS URL. If you serve the JS
+  from one path and the CSS from another, the mount stays empty (the app still
+  boots unstyled after a 3 s fallback — that is the symptom to look for).
+- **Container sizing.** If the mount has no size the widget still renders —
+  `:host` defaults to `width:100%; aspect-ratio:8/5; min-height:320px` — but
+  that assumes a normal block context. Inside `display:flex`/`grid` parents,
+  give the mount explicit `flex-basis`/`width` or it may collapse to 320px.
+- **z-index / overlays.** The widget does not escape its own stacking context;
+  host overlays (fixed navbars, modal backdrops) layer over it normally. It
+  never portals to `document.body` and creates no top-layer elements.
+- **Mount timing.** `document.querySelectorAll` runs at `DOMContentLoaded`.
+  Mounts added later (client-side routers, lazy sections) are NOT picked up —
+  load the script again or call it after inserting the mount element.
+- **Two paths are exclusive.** If a page has both `#orca-vis` and `#app`, only
+  the widget mounts win; `#app` is ignored. Keep them on separate pages.
+
+## Verification checklist
+
+After integrating, confirm each of these — all are observable without repo
+knowledge:
+
+1. DevTools Network shows `orca-visualiser-embed.js`, `…-embed.css`, and
+   `…-embed-fonts.css` all 200; no other requests after load (fonts and images
+   are `data:` URIs).
+2. `document.getElementById('orca-vis').shadowRoot` is non-null (widget mode).
+3. `window.OrcaVisualiserEmbed.mounts` equals your mount count;
+   `OrcaVisualiserEmbed.fps()` returns an object with `avgMs` near 16.7.
+4. `document.fonts` lists `Bricolage Grotesque Variable`, `Martian Mono
+   Variable`, and `Silkscreen` as `loaded` (may take a few seconds).
+5. Console has zero errors; the wheel animates (node labels, moving packets).
+6. Resize the mount to 500×400 — only the wheel and a slim topbar remain.
+
 ## Host-page requirements — the full list
 
 1. Serve all four `dist-embed` files from the same directory.
