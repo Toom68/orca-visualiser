@@ -198,6 +198,21 @@ class TestBridge implements Bridge {
             worktrees: [],
             collectedAt: this.clock.now(),
           }));
+        case 'terminalRead':
+          return this.result(envelope({
+            terminal: {
+              handle: req.terminal,
+              status: 'running',
+              tail: ['$ orca agent start', 'Reading the brief…'],
+              truncated: false,
+              limited: false,
+              oldestCursor: '0',
+              nextCursor: '2',
+              latestCursor: '2',
+              returnedLineCount: 2,
+              source: 'stream',
+            },
+          }));
         case 'devinModels':
           return this.result('  swe-2-1-max                     SWE-2.1 Max  [262144 context, Free]\n');
         case 'gitStats':

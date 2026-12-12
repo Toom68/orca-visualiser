@@ -20,6 +20,7 @@ pub enum SourceRequest {
     Tasks { run_id: String },
     Inbox { run_id: String, limit: i64 },
     WorkerShow { dispatch_id: String },
+    TerminalRead { terminal: String, cursor: Option<u64>, limit: Option<i64> },
     Memory,
     DevinModels,
     GitStats { worktree_path: String },
@@ -110,6 +111,15 @@ fn valid_dispatch_id(value: &str) -> bool {
     valid_hex_id(value, "ctx_")
 }
 
+fn valid_terminal_id(value: &str) -> bool {
+    value.len() > 5
+        && value.len() <= 72
+        && value.starts_with("term_")
+        && value[5..]
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 pub fn valid_worktree_path(value: &str) -> bool {
     let path = Path::new(value);
     path.is_absolute()
@@ -125,6 +135,9 @@ pub fn validate_request(req: &SourceRequest) -> bool {
         SourceRequest::Workers { run_id } | SourceRequest::Tasks { run_id } => valid_run_id(run_id),
         SourceRequest::Inbox { run_id, limit } => valid_run_id(run_id) && (1..=200).contains(limit),
         SourceRequest::WorkerShow { dispatch_id } => valid_dispatch_id(dispatch_id),
+        SourceRequest::TerminalRead { terminal, limit, .. } => {
+            valid_terminal_id(terminal) && limit.map_or(true, |n| (1..=1000).contains(&n))
+        }
         SourceRequest::GitStats { worktree_path } => valid_worktree_path(worktree_path),
         _ => true,
     }
@@ -162,6 +175,22 @@ pub fn orca_argv(req: &SourceRequest) -> Option<Vec<String>> {
             argv.push(dispatch_id.clone());
             Some(with_json(argv))
         }
+        SourceRequest::TerminalRead {
+            terminal,
+            cursor,
+            limit,
+        } => {
+            let mut argv = base(&["terminal", "read"]);
+            argv.push("--terminal".to_string());
+            argv.push(terminal.clone());
+            if let Some(cursor) = cursor {
+                argv.push("--cursor".to_string());
+                argv.push(cursor.to_string());
+            }
+            argv.push("--limit".to_string());
+            argv.push(limit.unwrap_or(160).to_string());
+            Some(with_json(argv))
+        }
         SourceRequest::Memory => Some(with_json(base(&["diagnostics", "memory"]))),
         _ => None,
     }
@@ -191,6 +220,7 @@ pub fn orca_command_words() -> Vec<Vec<&'static str>> {
         vec!["orchestration", "task-list"],
         vec!["orchestration", "inbox"],
         vec!["orchestration", "worker-show"],
+        vec!["terminal", "read"],
         vec!["diagnostics", "memory"],
     ]
 }
@@ -496,6 +526,26 @@ mod tests {
             ]
         );
         assert_eq!(
+            argv_strings(SourceRequest::TerminalRead {
+                terminal: "term_9674b79d-3b00-4f7f-82b5-c803b0b89ffb".into(),
+                cursor: Some(42),
+                limit: Some(200),
+            }),
+            [
+                "terminal",
+                "read",
+                "--environment",
+                "local",
+                "--terminal",
+                "term_9674b79d-3b00-4f7f-82b5-c803b0b89ffb",
+                "--cursor",
+                "42",
+                "--limit",
+                "200",
+                "--json"
+            ]
+        );
+        assert_eq!(
             argv_strings(SourceRequest::Memory),
             ["diagnostics", "memory", "--environment", "local", "--json"]
         );
@@ -532,6 +582,7 @@ mod tests {
                 vec!["orchestration", "task-list"],
                 vec!["orchestration", "inbox"],
                 vec!["orchestration", "worker-show"],
+                vec!["terminal", "read"],
                 vec!["diagnostics", "memory"],
             ]
         );
@@ -559,6 +610,16 @@ mod tests {
         assert!(!validate_request(&SourceRequest::GitStats {
             worktree_path: "relative/path".into()
         }));
+        assert!(!validate_request(&SourceRequest::TerminalRead {
+            terminal: "not-a-terminal".into(),
+            cursor: None,
+            limit: None,
+        }));
+        assert!(!validate_request(&SourceRequest::TerminalRead {
+            terminal: "term_ok".into(),
+            cursor: None,
+            limit: Some(0),
+        }));
 
         let invalid = read_source_sync(SourceRequest::WorkerShow {
             dispatch_id: "not-a-dispatch".into(),
@@ -584,6 +645,9 @@ mod tests {
     fn valid_id_shapes_are_accepted() {
         assert!(valid_run_id("run_0123456789ab"));
         assert!(valid_dispatch_id("ctx_abcdef012345"));
+        assert!(valid_terminal_id("term_9674b79d-3b00-4f7f-82b5-c803b0b89ffb"));
+        assert!(!valid_terminal_id("term_"));
+        assert!(!valid_terminal_id("term_bad id"));
     }
 
     #[test]

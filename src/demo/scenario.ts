@@ -332,6 +332,107 @@ export function memoryAt(elapsedMs: number, nowMs: number): OrcaMemory {
   };
 }
 
+const SHELL_BEATS = [
+  'git status --short',
+  'npm test -- --run',
+  'rg --files | wc -l',
+  'npm run typecheck',
+  'git diff --stat',
+  'orca status',
+  'npx vite build',
+];
+
+export interface DemoTerminalRead {
+  handle: string;
+  status: 'running' | 'exited' | 'unknown';
+  tail: string[];
+  truncated: boolean;
+  limited: boolean;
+  oldestCursor: string;
+  nextCursor: string | null;
+  latestCursor: string;
+  returnedLineCount: number;
+  source: 'stream';
+}
+
+function shellLinesAt(workerIndex: number, elapsedMs: number): string[] {
+  const worker = DEMO_WORKERS[workerIndex];
+  if (!worker || elapsedMs < worker.introMs) {
+    return [];
+  }
+  const age = elapsedMs - worker.introMs;
+  const state = workerStateAt(worker, elapsedMs);
+  const lines: string[] = [
+    `$ orca agent start --task "${worker.title}"`,
+    `worktree ${worker.worktreeName} ready on ${worker.repo}`,
+    `$ devin --model ${worker.modelId}`,
+    'Reading the brief…',
+  ];
+  // Steady work beats: one command+output pair roughly every 6s of agent time.
+  const beats = Math.min(240, Math.floor(Math.max(0, age - 4_000) / 6_000));
+  for (let i = 0; i < beats; i++) {
+    const cmd = SHELL_BEATS[(i + workerIndex) % SHELL_BEATS.length]!;
+    lines.push(`$ ${cmd}`);
+    if (cmd.startsWith('rg')) {
+      lines.push('187');
+    } else if (cmd.startsWith('npm test')) {
+      lines.push(`  ${34 + ((i * 7 + workerIndex) % 12)} tests passed`);
+    } else if (cmd.startsWith('npm run typecheck') || cmd.startsWith('npx vite')) {
+      lines.push('  clean');
+    } else if (cmd.startsWith('git')) {
+      lines.push(` ${1 + ((i + workerIndex) % 4)} files changed`);
+    } else {
+      lines.push(`  ok ${((i * 13 + workerIndex * 5) % 90) / 10}ms`);
+    }
+  }
+  if (state === 'waiting') {
+    lines.push('── question sent to coordinator, waiting ──');
+  }
+  if (state === 'succeeded') {
+    lines.push('── worker_done reported, terminal retained ──');
+  } else if (state === 'failed') {
+    lines.push('── task failed, terminal retained ──');
+  }
+  return lines;
+}
+
+export function terminalReadAt(terminal: string, cursor: number | null, limit: number, elapsedMs: number): DemoTerminalRead | null {
+  const workerIndex = DEMO_WORKERS.findIndex((worker) => worker.terminal === terminal);
+  if (workerIndex < 0 || elapsedMs < DEMO_WORKERS[workerIndex]!.introMs) {
+    return {
+      handle: terminal,
+      status: 'unknown',
+      tail: [],
+      truncated: false,
+      limited: false,
+      oldestCursor: '0',
+      nextCursor: '0',
+      latestCursor: '0',
+      returnedLineCount: 0,
+      source: 'stream',
+    };
+  }
+  const worker = DEMO_WORKERS[workerIndex]!;
+  const state = workerStateAt(worker, elapsedMs);
+  const lines = shellLinesAt(workerIndex, elapsedMs);
+  const newest = lines.length;
+  const start = cursor === null ? Math.max(0, newest - limit) : Math.min(Math.max(0, cursor), newest);
+  const end = Math.min(newest, start + limit);
+  const tail = lines.slice(start, end);
+  return {
+    handle: terminal,
+    status: state === 'succeeded' || state === 'failed' ? 'exited' : 'running',
+    tail,
+    truncated: false,
+    limited: end < newest,
+    oldestCursor: String(start),
+    nextCursor: String(end),
+    latestCursor: String(newest),
+    returnedLineCount: tail.length,
+    source: 'stream',
+  };
+}
+
 function hexCommit(workerIndex: number, commitNumber: number): string {
   const seed = `${workerIndex.toString(16)}${commitNumber.toString(16)}abcdef`.replace(/[^0-9a-f]/g, '');
   return (seed + '0123456789abcdef0123456789abcdef01234567').slice(0, 40);

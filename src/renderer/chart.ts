@@ -3,13 +3,21 @@ import { bucketCandles, niceTicks } from './candles';
 import { damp, clamp } from './ease';
 import { mono } from './fonts';
 import { MARKER_HEX } from './palette';
-import { BAYER4, densityLevel } from './dither';
+import { meterFill } from './meter';
 
 const GB = 1024 ** 3;
-const UP = '#6f987f';
-const DOWN = '#aa6f68';
+const LIT = '#d8d6d0';
+const TAIL = '#5c5b57';
+const UP_TICK = '#6f987f';
+const DOWN_TICK = '#aa6f68';
 
-/** RAM candles with start/done/fail/stall markers. Plain Canvas 2D, redrawn at ~30 fps. */
+/**
+ * RAM meter: LED dot-matrix columns, one per time bucket. Each column lights
+ * whole dot rows from the axis floor to `close`; the bucket's `high` shows as a
+ * dimmer run of dots above. Dots are quantized to integer device pixels and
+ * columns never overlap, so nothing can accumulate into walls near the live edge.
+ * Plain Canvas 2D, redrawn at ~30 fps.
+ */
 export class RamChart {
   private ctx: CanvasRenderingContext2D;
   private w = 0;
@@ -88,7 +96,14 @@ export class RamChart {
       return;
     }
 
-    const bars = Math.max(12, Math.min(96, Math.floor(plotW / 9)));
+    // LED grid: dot pitch in css px quantized so a dot is an integer number of
+    // device pixels — never a fractional rect that can bleed into its neighbour.
+    const pxPitch = Math.max(2, Math.round(3 * this.bs) / this.bs);
+    const dot = Math.max(1, Math.round(1.6 * this.bs)) / this.bs;
+    const colW = Math.max(pxPitch * 2, Math.round(pxPitch * 2 * this.bs) / this.bs);
+    const bars = Math.max(12, Math.min(96, Math.floor(plotW / colW)));
+    const rows = Math.max(4, Math.floor(plotH / pxPitch));
+
     const set = bucketCandles(this.series, bars);
     const nowMs = set.end;
     const winStart = set.start;
@@ -116,7 +131,6 @@ export class RamChart {
     }
     const yMin = this.loY;
     const yMax = Math.max(this.hiY, yMin + 0.5 * GB);
-    const yOf = (v: number): number => padT + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
     const xOf = (t: number): number => padL + ((t - winStart) / winMs) * plotW;
 
     // Grid + axis.
@@ -124,9 +138,10 @@ export class RamChart {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.lineWidth = 1;
+    const gridY = (v: number): number => padT + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
     const ticks = niceTicks(yMin / GB, yMax / GB, 4);
     for (const tk of ticks) {
-      const y = Math.round(yOf(tk * GB)) + 0.5;
+      const y = Math.round(gridY(tk * GB)) + 0.5;
       ctx.strokeStyle = 'rgba(255,255,255,0.07)';
       ctx.setLineDash([2, 4]);
       ctx.beginPath();
@@ -139,7 +154,7 @@ export class RamChart {
     }
     // Total line when in view.
     if (total <= yMax && total >= yMin) {
-      const y = Math.round(yOf(total)) + 0.5;
+      const y = Math.round(gridY(total)) + 0.5;
       ctx.strokeStyle = 'rgba(207,91,87,0.46)';
       ctx.setLineDash([6, 4]);
       ctx.beginPath();
@@ -159,39 +174,42 @@ export class RamChart {
     ctx.textAlign = 'right';
     ctx.fillText('now', padL + plotW, padT + plotH + 11);
 
-    // Candles.
-    const bw = Math.max(3, (plotW / (winMs / set.barMs)) * 0.62);
+    // LED columns: one per bucket, snapped to the dot grid. Rows are quantized
+    // to integer device pixels; a bucket's center is clamped inside the window
+    // so a partial live bucket can never drift or stack at the right edge.
+    const baseY = padT + plotH;
+    const rowY = (r: number): number => Math.round((baseY - (r + 0.5) * pxPitch) * this.bs) / this.bs;
+    let lastCol = -Infinity;
     for (const c of set.candles) {
-      const x = xOf((c.t0 + c.t1) / 2);
-      if (x < padL - bw || x > padL + plotW + bw) continue;
-      const up = c.close >= c.open;
-      const col = up ? UP : DOWN;
-      const yh = yOf(c.high);
-      const yl = yOf(c.low);
-      const yo = yOf(c.open);
-      const yc = yOf(c.close);
-      ctx.strokeStyle = col;
-      ctx.fillStyle = col;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(Math.round(x) + 0.5, yh);
-      ctx.lineTo(Math.round(x) + 0.5, yl);
-      ctx.stroke();
-      const top = Math.min(yo, yc);
-      const bh = Math.max(2, Math.abs(yc - yo));
-      const density = densityLevel(c.close - yMin, yMax - yMin) / 16;
-      const x0 = Math.floor(x - bw / 2);
-      const x1 = Math.ceil(x + bw / 2);
-      const y0 = Math.floor(top);
-      const y1 = Math.ceil(top + bh);
-      ctx.fillStyle = col;
-      ctx.globalAlpha = up ? 0.88 : 0.74;
-      for (let yy = y0; yy < y1; yy += 2) {
-        for (let xx = x0; xx < x1; xx += 2) {
-          const threshold = (BAYER4[Math.floor(yy / 2) % 4]![Math.floor(xx / 2) % 4]! + 0.5) / 16;
-          if (density >= threshold) ctx.fillRect(xx, yy, 1, 1);
+      const mid = clamp((c.t0 + c.t1) / 2, winStart, nowMs);
+      let cx = Math.round(xOf(mid) * this.bs) / this.bs;
+      cx = clamp(cx, padL + colW / 2, padL + plotW - colW / 2);
+      if (cx - lastCol < colW) {
+        // Two buckets resolved to the same slot: nudge right or skip — never stack.
+        cx = lastCol + colW;
+        if (cx > padL + plotW - colW / 2) continue;
+      }
+      lastCol = cx;
+
+      const { litRows, tailRows } = meterFill(c, yMin, yMax, rows);
+      const cols = Math.max(1, Math.round(colW / pxPitch) - 0);
+      const x0 = Math.round((cx - (cols * pxPitch) / 2) * this.bs) / this.bs;
+      for (let r = 0; r < litRows + tailRows; r++) {
+        ctx.fillStyle = r < litRows ? LIT : TAIL;
+        const y = rowY(r) - dot / 2;
+        for (let i = 0; i < cols; i++) {
+          const x = x0 + i * pxPitch;
+          if (x + dot > padL + plotW) break;
+          ctx.fillRect(x, y, dot, dot);
         }
       }
+
+      // Tick under the column: brighter edge when the bucket rose, dimmer when it fell.
+      const up = c.close >= c.open;
+      ctx.fillStyle = up ? UP_TICK : DOWN_TICK;
+      ctx.globalAlpha = 0.75;
+      const tx = Math.round(cx * this.bs) / this.bs;
+      ctx.fillRect(tx - dot / 2, Math.round((baseY + 3) * this.bs) / this.bs, dot, dot);
       ctx.globalAlpha = 1;
     }
 
@@ -217,7 +235,7 @@ export class RamChart {
     // Current value tag.
     const lastC = set.candles[set.candles.length - 1];
     if (lastC) {
-      const y = clamp(yOf(lastC.close), padT + 8, padT + plotH - 8);
+      const y = clamp(gridY(lastC.close), padT + 8, padT + plotH - 8);
       const label = `${(lastC.close / GB).toFixed(1)} GB`;
       ctx.strokeStyle = 'rgba(255,255,255,0.24)';
       ctx.setLineDash([1, 4]);
@@ -240,9 +258,9 @@ export class RamChart {
       ctx.font = mono(700, 11);
       ctx.textAlign = 'left';
       ctx.fillText(label, tx + 6, y + 0.5);
-      const lx = xOf((lastC.t0 + lastC.t1) / 2);
+      const lx = Math.round(xOf(clamp((lastC.t0 + lastC.t1) / 2, winStart, nowMs)) * this.bs) / this.bs;
       ctx.fillStyle = this.reduced() ? 'rgba(230,228,223,0.78)' : `rgba(230,228,223,${(0.42 + 0.22 * Math.sin(now / 480)).toFixed(2)})`;
-      ctx.fillRect(lx - 2.5, yOf(lastC.close) - 2.5, 5, 5);
+      ctx.fillRect(lx - 2.5, gridY(lastC.close) - 2.5, 5, 5);
     }
   }
 

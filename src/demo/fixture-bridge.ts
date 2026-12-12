@@ -12,6 +12,7 @@ import {
   messagesAt,
   scenarioTime,
   tasksAt,
+  terminalReadAt,
   usageRowsAt,
   workerShowAt,
   workersAt,
@@ -83,6 +84,20 @@ export class FixtureBridge implements Bridge {
           };
         }
         return this.result(envelope(show));
+      }
+      case 'terminalRead': {
+        const read = terminalReadAt(req.terminal, req.cursor ?? null, req.limit ?? 160, time.loopMs);
+        if (!read) {
+          return {
+            ok: false,
+            stdout: '',
+            error: 'terminal not active in the demo script',
+            exitCode: 1,
+            latencyMs: this.latencyMs,
+            atMs: nowMs,
+          };
+        }
+        return this.result(envelope({ terminal: read }));
       }
       case 'memory':
         return this.result(envelope(memoryAt(time.loopMs, nowMs)), 12);

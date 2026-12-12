@@ -4,6 +4,7 @@ import { mono, ui } from './fonts';
 import { ADDED_HEX, DIM_HEX, FAINT_HEX, PAPER_HEX, REMOVED_HEX, STALL_HEX, STATE_HEX, TOOL_HEX } from './palette';
 import { formatLines, modelLabel, monogram, taskLabel, truncate } from './format';
 import { SpriteCache, type TextSprite } from './sprites';
+import { Camera, hitTestNode } from './camera';
 
 export interface WheelOptions {
   reducedMotion: boolean;
@@ -165,6 +166,20 @@ export class Wheel {
   private nodeR = 20;
   private stats = { workers: 0, agents: 0, branches: 0 };
 
+  /* ------------------------------------------------------ camera + select */
+  private camera = new Camera();
+  private zoomApplied = -1;
+  private selectedId: string | null = null;
+  private pDown = false;
+  private pMoved = false;
+  private pId = -1;
+  private pX0 = 0;
+  private pY0 = 0;
+  private pLastT = 0;
+
+  /** Fires on click-select (id) or click on empty space (null). */
+  onSelect: ((id: string | null) => void) | null = null;
+
   constructor(
     private canvas: HTMLCanvasElement,
     sprites: SpriteCache,
@@ -173,6 +188,11 @@ export class Wheel {
     this.ctx = canvas.getContext('2d', { alpha: true })!;
     this.sprites = sprites;
     this.reduced = opts.reducedMotion;
+    canvas.addEventListener('pointerdown', this.onPointerDown);
+    canvas.addEventListener('pointermove', this.onPointerMove);
+    canvas.addEventListener('pointerup', this.onPointerUp);
+    canvas.addEventListener('pointercancel', this.onPointerCancel);
+    canvas.addEventListener('wheel', this.onWheel, { passive: false });
     for (let i = 0; i < MAX_PULSES; i++) {
       this.pulses.push({ active: false, t0: 0, dur: 1000, fromId: '', toId: '', toBranch: false, color: '#fff', curved: false, burst: false });
     }
@@ -193,6 +213,93 @@ export class Wheel {
     this.epoch++;
   }
 
+  setSelected(id: string | null): void {
+    this.selectedId = id;
+  }
+
+  get selected(): string | null {
+    return this.selectedId;
+  }
+
+  /** Selection ring, shared by workers, satellites and the hub. */
+  private strokeSelection(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, alpha: number): void {
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = PAPER_HEX;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(x, y, r + 3.5, 0, TAU);
+    ctx.stroke();
+    ctx.globalAlpha = alpha * 0.9;
+    ctx.fillStyle = PAPER_HEX;
+    ctx.fillRect(x - 1, y - r - 8, 2, 3);
+  }
+
+  private pointerPos(e: PointerEvent): { x: number; y: number; angle: number } {
+    const rect = this.canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    return { x, y, angle: Math.atan2(y - this.cy, x - this.cx) };
+  }
+
+  private onPointerDown = (e: PointerEvent): void => {
+    if (e.button !== 0) return;
+    const p = this.pointerPos(e);
+    this.pDown = true;
+    this.pMoved = false;
+    this.pId = e.pointerId;
+    this.pX0 = p.x;
+    this.pY0 = p.y;
+    this.pLastT = performance.now();
+    this.camera.grab(p.angle);
+    try {
+      this.canvas.setPointerCapture(e.pointerId);
+    } catch {
+      /* jsdom */
+    }
+  };
+
+  private onPointerMove = (e: PointerEvent): void => {
+    if (!this.pDown || e.pointerId !== this.pId) return;
+    const p = this.pointerPos(e);
+    if (!this.pMoved && Math.hypot(p.x - this.pX0, p.y - this.pY0) > 4) this.pMoved = true;
+    const now = performance.now();
+    const dt = (now - this.pLastT) / 1000;
+    this.pLastT = now;
+    this.camera.dragTo(p.angle, dt);
+  };
+
+  private onPointerUp = (e: PointerEvent): void => {
+    if (!this.pDown || e.pointerId !== this.pId) return;
+    this.pDown = false;
+    const p = this.pointerPos(e);
+    if (!this.pMoved) {
+      const hit = this.hitTest(p.x, p.y);
+      this.onSelect?.(hit);
+    }
+    this.camera.release(!this.reduced);
+  };
+
+  private onPointerCancel = (e: PointerEvent): void => {
+    if (e.pointerId !== this.pId) return;
+    this.pDown = false;
+    this.camera.release(false);
+  };
+
+  private onWheel = (e: WheelEvent): void => {
+    e.preventDefault();
+    this.camera.zoomBy(e.deltaY / 120);
+  };
+
+  private hitTest(x: number, y: number): string | null {
+    const coord = this.state?.coordinator ?? null;
+    const items: { id: string; x: number; y: number; r: number }[] = [];
+    if (coord) items.push({ id: coord.id, x: this.cx, y: this.cy, r: this.hubR });
+    for (const v of this.workers.values()) if (v.alpha > 0.3) items.push(v);
+    for (const v of this.satellites.values()) if (v.alpha > 0.3) items.push(v);
+    const hit = hitTestNode(items, x, y);
+    return hit ? hit.id : null;
+  }
+
   reset(): void {
     this.workers.clear();
     this.satellites.clear();
@@ -205,6 +312,9 @@ export class Wheel {
     this.firstState = true;
     this.hubAppear = 0;
     this.hubKey = '';
+    this.selectedId = null;
+    this.camera.reset();
+    this.zoomApplied = -1;
     for (const p of this.pulses) p.active = false;
     for (const s of this.sparks) s.active = false;
   }
@@ -227,7 +337,7 @@ export class Wheel {
     const free = Math.max(120, this.cssW - this.insetL - this.insetR);
     const hLimit = this.cssH / 2 - 30;
     const wLimit = free / (2 * 1.62);
-    this.R = Math.max(70, Math.max(hLimit * 0.62, Math.min(hLimit, wLimit)));
+    this.R = Math.max(70, Math.max(hLimit * 0.62, Math.min(hLimit, wLimit))) * this.camera.zoom;
     this.cx = this.insetL + free / 2;
     this.cy = this.cssH / 2 + 2;
     if (this.cx - this.R - 60 < 0 || this.cx + this.R + 60 > this.cssW) this.cx = this.cssW / 2;
@@ -577,6 +687,13 @@ export class Wheel {
   private update(dt: number, t: number): void {
     const nW = this.workerOrder.length;
     const nS = this.satelliteOrder.length;
+    this.camera.update(dt, this.reduced);
+    this.rotW = this.rotS = this.rotB = this.camera.rot;
+    if (this.camera.zoomIndex !== this.zoomApplied) {
+      this.zoomApplied = this.camera.zoomIndex;
+      this.layout();
+      this.buildBackground();
+    }
     this.hubAppear = Math.min(1, this.hubAppear + dt * 1.6);
     this.hubFlash = Math.max(0, this.hubFlash - dt * 1.5);
     const settle = (v: NodeView, index: number, count: number, ringR: number): void => {
@@ -779,6 +896,7 @@ export class Wheel {
       ctx.arc(v.x, v.y, Math.max(1.2, v.r * 0.22), 0, TAU);
       ctx.fill();
       this.drawStateMark(ctx, v.x, v.y, v.r, v.to, v.alpha);
+      if (v.id === this.selectedId) this.strokeSelection(ctx, v.x, v.y, v.r, v.alpha);
     }
     ctx.globalAlpha = 1;
   }
@@ -804,6 +922,7 @@ export class Wheel {
       ctx.drawImage(m.canvas, x - m.w / 2, y - m.h / 2, m.w, m.h);
       this.drawStateMark(ctx, x, y, r, v.to, v.mix * v.alpha);
       if (v.mix < 1) this.drawStateMark(ctx, x, y, r, v.from, (1 - v.mix) * v.alpha);
+      if (v.id === this.selectedId) this.strokeSelection(ctx, x, y, r, v.alpha);
     }
     ctx.globalAlpha = 1;
   }
@@ -958,6 +1077,9 @@ export class Wheel {
       ctx.beginPath();
       ctx.arc(cx, cy, R + 2, 0, TAU);
       ctx.stroke();
+    }
+    if (coord && coord.id === this.selectedId) {
+      this.strokeSelection(ctx, cx, cy, R, appear);
     }
 
     // Glyph: the product fin mark, small and flat so the hub stays typographic.

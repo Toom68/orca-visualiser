@@ -16,7 +16,12 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
   let source: VizSource | null = null;
   let generation = 0;
 
-  if (import.meta.env.DEV) (window as unknown as { __ovNotifyUpdate: typeof notifyUpdate }).__ovNotifyUpdate = notifyUpdate;
+  if (import.meta.env.DEV) {
+    (window as unknown as { __ovNotifyUpdate: typeof notifyUpdate }).__ovNotifyUpdate = notifyUpdate;
+    (window as unknown as { __ovSelect: (id: string | null) => void; __ovAgents: () => string[] }).__ovSelect = (id) =>
+      renderer.selectAgent(id);
+    (window as unknown as { __ovAgents: () => string[] }).__ovAgents = () => renderer.agentIds();
+  }
 
   const renderer: Renderer = createRenderer(root, { record, fps: params.get('fps') === '1' });
 
@@ -62,7 +67,14 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
       case 'events':
         renderer.pushEvents(msg.events);
         break;
+      case 'shell':
+        renderer.pushShell(msg.shell);
+        break;
     }
+  };
+
+  renderer.onAgentSelect = (id) => {
+    source?.setSelectedAgent?.(id);
   };
 
   const begin = (): void => {

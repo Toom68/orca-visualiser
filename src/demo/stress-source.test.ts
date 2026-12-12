@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CONTRACT_VERSION, type StreamMessage, type VizEvent, type VizState } from '../shared/contract';
+import { CONTRACT_VERSION, type ShellUpdate, type StreamMessage, type VizEvent, type VizState } from '../shared/contract';
 import { createStressSource } from './stress-source';
 
 const collect = (opts: Parameters<typeof createStressSource>[0], ms: number) => {
@@ -94,5 +94,43 @@ describe('stress source', () => {
     const bad = collect({ seed: 1, failSources: ['git'] }, 500).snapshots[0]!;
     expect(bad.sources.git.ok).toBe(false);
     expect(bad.sources.agents.ok).toBe(true);
+  });
+
+  it('emits live shell updates for the selected worker only', () => {
+    const source = createStressSource({ seed: 5, agents: 4 });
+    const shells: ShellUpdate[] = [];
+    let workerId = '';
+    source.start((msg: StreamMessage) => {
+      if (msg.kind === 'snapshot') workerId = msg.state.agents.find((a) => a.role === 'worker')!.id;
+      if (msg.kind === 'shell') shells.push(msg.shell);
+    });
+    vi.advanceTimersByTime(3000);
+    source.setSelectedAgent!(workerId);
+    vi.advanceTimersByTime(4000);
+    source.stop();
+    expect(workerId).not.toBe('');
+    expect(shells.length).toBeGreaterThan(0);
+    expect(shells.every((s) => s.agentId === workerId)).toBe(true);
+    expect(shells[shells.length - 1]!.lines.length).toBeGreaterThan(0);
+    expect(shells[shells.length - 1]!.status).toBe('running');
+  });
+
+  it('reports no terminal honestly for satellites and unknown ids', () => {
+    const source = createStressSource({ seed: 5, agents: 4 });
+    const shells: ShellUpdate[] = [];
+    let satId = '';
+    source.start((msg: StreamMessage) => {
+      if (msg.kind === 'snapshot') satId = msg.state.agents.find((a) => a.role === 'agent')!.id;
+      if (msg.kind === 'shell') shells.push(msg.shell);
+    });
+    vi.advanceTimersByTime(1000);
+    source.setSelectedAgent!(satId);
+    source.setSelectedAgent!('worker_does_not_exist');
+    vi.advanceTimersByTime(250);
+    source.stop();
+    const sat = shells.find((s) => s.agentId === satId);
+    expect(sat?.status).toBe('none');
+    const missing = shells.find((s) => s.agentId === 'worker_does_not_exist');
+    expect(missing?.status).toBe('none');
   });
 });

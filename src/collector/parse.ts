@@ -101,6 +101,21 @@ export interface MemoryWorktree {
   sessions: MemorySession[];
 }
 
+export interface OrcaTerminalRead {
+  handle: string;
+  /** running | exited | unknown — anything else lands on 'unknown'. */
+  status: 'running' | 'exited' | 'unknown';
+  tail: string[];
+  truncated: boolean;
+  limited: boolean;
+  /** Line cursors are decimal strings in Orca's JSON; null when unpaged. */
+  oldestCursor: number | null;
+  nextCursor: number | null;
+  latestCursor: number | null;
+  /** stream | screen | screen-unavailable, when the host reports it. */
+  sourceKind: string | null;
+}
+
 export interface OrcaMemory {
   host: {
     totalMemory: number | null;
@@ -326,6 +341,32 @@ export function parseMemorySource(input: unknown): OrcaMemory {
       })),
     })).filter((worktree) => worktree.worktreeId.length > 0),
     collectedAt: numberOrNull(result.collectedAt),
+  };
+}
+
+function cursorOrNull(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value);
+  if (typeof value === 'string' && /^\d+$/.test(value)) return Number.parseInt(value, 10);
+  return null;
+}
+
+export function parseTerminalReadSource(input: unknown): OrcaTerminalRead {
+  const result = resultRecord(input, 'terminalRead');
+  const term = isRecord(result.terminal) ? result.terminal : {};
+  const statusText = text(term.status, 'unknown');
+  const status = statusText === 'running' || statusText === 'exited' ? statusText : 'unknown';
+  const rawTail = term.tail;
+  const tail = Array.isArray(rawTail) ? rawTail.map((line) => text(line)) : typeof rawTail === 'string' ? rawTail.split('\n') : [];
+  return {
+    handle: text(term.handle),
+    status,
+    tail,
+    truncated: booleanOr(term.truncated, false),
+    limited: booleanOr(term.limited, false),
+    oldestCursor: cursorOrNull(term.oldestCursor),
+    nextCursor: cursorOrNull(term.nextCursor),
+    latestCursor: cursorOrNull(term.latestCursor),
+    sourceKind: nullableText(term.source),
   };
 }
 

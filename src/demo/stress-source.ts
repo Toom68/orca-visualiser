@@ -166,6 +166,9 @@ interface Worker {
   branchIds: string[];
   taskId: string;
   stallUntil: number;
+  shell: string[];
+  shellDropped: number;
+  shellDirty: boolean;
 }
 
 const emptyTools = (): ToolCounts => ({ edit: 0, exec: 0, search: 0, other: 0 });
@@ -201,6 +204,50 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
   let nextStallAt = 0;
   let ramPhase = 0;
   let lastRamAt = 0;
+  let selectedId: string | null = null;
+  let shellTick = 0;
+
+  const shellLog = (w: Worker, line: string): void => {
+    w.shell.push(line);
+    if (w.shell.length > 400) {
+      const drop = w.shell.length - 400;
+      w.shell.splice(0, drop);
+      w.shellDropped += drop;
+    }
+    w.shellDirty = true;
+  };
+
+  const emitShell = (now: number, force = false): void => {
+    if (!emit || !selectedId) return;
+    shellTick += 1;
+    const w = workers.find((worker) => worker.node.id === selectedId);
+    if (!w) {
+      const sat = satellites.find((s) => s.id === selectedId);
+      const coord = selectedId === coordinator.id;
+      if (sat || coord || force) {
+        emit({
+          kind: 'shell',
+          shell: { agentId: selectedId, terminal: null, status: 'none', lines: [], truncated: false, atMs: now, detail: 'this agent has no terminal' },
+        });
+      }
+      return;
+    }
+    if (!force && !w.shellDirty && shellTick % 8 !== 0) return;
+    w.shellDirty = false;
+    const settled = w.node.state === 'done' || w.node.state === 'failed';
+    emit({
+      kind: 'shell',
+      shell: {
+        agentId: selectedId,
+        terminal: w.node.terminal,
+        status: settled ? 'exited' : 'running',
+        lines: w.shell.slice(-260),
+        truncated: w.shellDropped > 0,
+        atMs: now,
+        detail: settled ? 'terminal exited' : null,
+      },
+    });
+  };
 
   const pick = <T>(arr: readonly T[]): T => arr[Math.floor(rng() * arr.length)]!;
   const between = (lo: number, hi: number): number => lo + rng() * (hi - lo);
@@ -276,6 +323,8 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
     if (messages.length > 30) messages = messages.slice(-30);
     recentSends.push(now);
     pushEvent({ atMs: now, type: 'message_sent', tag, agentId: from.id, targetId: to.id, text: subject, messageId: id });
+    const owner = workers.find((worker) => worker.node.id === from.id);
+    if (owner) shellLog(owner, `→ ${type} ${to.id}: ${subject}`);
   };
 
   const assignTask = (w: Worker, now: number): void => {
@@ -291,6 +340,7 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
       existing.title = title;
       existing.status = 'running';
     }
+    shellLog(w, `$ task assigned: ${title}`);
   };
 
   const setState = (w: Worker, state: AgentState, now: number, announce = true): void => {
@@ -299,7 +349,10 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
     w.node.state = state;
     w.node.rawState = state;
     w.node.updatedAtMs = now;
-    if (announce) pushEvent({ atMs: now, type: 'state_changed', tag: 'STATE', agentId: w.node.id, targetId: null, text: `${prev} → ${state}` });
+    if (announce) {
+      pushEvent({ atMs: now, type: 'state_changed', tag: 'STATE', agentId: w.node.id, targetId: null, text: `${prev} → ${state}` });
+      shellLog(w, `── ${prev} → ${state}`);
+    }
   };
 
   const scheduleWork = (w: Worker, now: number): void => {
@@ -337,7 +390,17 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
       node.memoryBytes = Math.floor(between(0.3, 1.1) * GB);
       node.cpuPercent = between(1, 40);
       const taskId = `task_${String(i + 1).padStart(3, '0')}`;
-      const w: Worker = { node, phaseUntil: 0, nextState: 'done', branchIds: [], taskId, stallUntil: 0 };
+      const w: Worker = {
+        node,
+        phaseUntil: 0,
+        nextState: 'done',
+        branchIds: [],
+        taskId,
+        stallUntil: 0,
+        shell: [`$ orca agent start --dispatch ctx_${id}`, `model ${m.model}`, 'Reading the brief…'],
+        shellDropped: 0,
+        shellDirty: true,
+      };
       tasks.push({ id: taskId, title: '', status: 'pending', dispatchId: `ctx_${id}`, agentId: id });
       node.dispatchIds = [`ctx_${id}`];
       assignTask(w, now);
@@ -449,7 +512,9 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
             n.tokens.input += Math.floor(between(500, 6000));
             n.tokens.output += Math.floor(between(50, 900));
           }
-          pushEvent({ atMs: now, type: 'tool_call', tag: 'TOOL', agentId: n.id, targetId: null, text: `${kind} · ${pick(['src/renderer/wheel.ts', 'src/collector/index.ts', 'npm test', 'rg "stall"', 'src/styles.css', 'cargo check'])}`, toolKind: kind });
+          const toolTarget = pick(['src/renderer/wheel.ts', 'src/collector/index.ts', 'npm test', 'rg "stall"', 'src/styles.css', 'cargo check']);
+          pushEvent({ atMs: now, type: 'tool_call', tag: 'TOOL', agentId: n.id, targetId: null, text: `${kind} · ${toolTarget}`, toolKind: kind });
+          shellLog(w, `→ ${kind} ${toolTarget}`);
         }
         if (rng() < 0.025 * dt * 4 && branches.length) {
           const bid = w.branchIds.length ? pick(w.branchIds) : pick(branches).id;
@@ -463,6 +528,8 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
             const subject = pick(COMMIT_SUBJECTS);
             b.lastCommit = { hash: Math.floor(rng() * 0xffffff).toString(16).padStart(6, '0'), subject, atMs: now };
             pushEvent({ atMs: now, type: 'commit', tag: 'COMMIT', agentId: n.id, targetId: null, text: `${b.lastCommit.hash} ${subject}`, branchId: b.id });
+            shellLog(w, `$ git commit -m "${subject}"`);
+            shellLog(w, ` ${b.lastCommit.hash} ${b.name} +${add} -${rem}`);
           }
         }
         n.memoryBytes = Math.max(0.2 * GB, (n.memoryBytes ?? 0.5 * GB) + (rng() - 0.48) * 0.02 * GB);
@@ -615,6 +682,7 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
     step += 1;
     sampleRam(now);
     stepSim(now);
+    emitShell(now);
     if (pendingEvents.length) {
       const events = pendingEvents;
       pendingEvents = [];
@@ -655,6 +723,10 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
       begin();
       const now = Date.now();
       cb({ kind: 'snapshot', state: snapshot(now) });
+    },
+    setSelectedAgent(agentId) {
+      selectedId = agentId;
+      if (agentId) emitShell(Date.now(), true);
     },
   };
 }
