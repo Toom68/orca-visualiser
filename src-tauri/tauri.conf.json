@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Orca Visualiser",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "identifier": "com.toom68.orcavisualiser",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -29,7 +29,11 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "dmg", "app"],
+    "targets": [
+      "nsis",
+      "dmg",
+      "app"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -50,7 +54,9 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM1MDA1MzRGQTZDNzc3REQKUldUZGQ4ZW1UMU1BTlZKWVQxVUZJbVk5bG1EZTNEMExoaTAvazJLZ051MWJYR2tyaW1IVzF1QzUK",
-      "endpoints": ["https://github.com/Toom68/orca-visualiser/releases/latest/download/latest.json"],
+      "endpoints": [
+        "https://github.com/Toom68/orca-visualiser/releases/latest/download/latest.json"
+      ],
       "windows": {
         "installMode": "passive"
       }
