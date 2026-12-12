@@ -56,6 +56,14 @@ function filesUnder(root: string): string[] {
   }
 }
 
+/**
+ * The instrument has exactly one gated write path: the agent-lifecycle
+ * commands in src-tauri/src/bridge/lifecycle.rs (park / resume / notify,
+ * allowlisted and re-validated in Rust). That file is exempt from the
+ * command-pattern scan; every other source file must stay mutation-free.
+ */
+const WRITE_PATH_EXEMPTIONS = [/bridge[/\\]lifecycle\.rs$/];
+
 describe('read-only guard', () => {
   it('matches quoted orchestration command arguments, not ordinary prose', () => {
     expect(containsForbiddenOrcaCommand('const command = "orca orchestration send --to term_x";')).toBe(true);
@@ -73,7 +81,7 @@ describe('read-only guard', () => {
 
     for (const file of files) {
       const source = readFileSync(file, 'utf8');
-      if (containsForbiddenOrcaCommand(source)) {
+      if (!WRITE_PATH_EXEMPTIONS.some((pattern) => pattern.test(file)) && containsForbiddenOrcaCommand(source)) {
         commandViolations.push(file);
       }
       if ((file.endsWith('.ts') || file.endsWith('.tsx')) && containsForbiddenImport(source)) {

@@ -1,0 +1,307 @@
+use std::path::{Component, Path};
+
+use serde::{Deserialize, Serialize};
+
+use super::exe::Executable;
+use super::source::{run_executable, valid_dispatch_id, valid_run_id, valid_terminal_id};
+
+/**
+ * The instrument's write path: a fixed allowlist of agent-lifecycle
+ * operations. Every arm re-validates its arguments before a process spawns;
+ * there is no free-form input on this path. `lifecycle.rs` is the single
+ * file exempted by readonly-guard.test.ts — everything else in the app
+ * remains mechanically read-only.
+ *
+ * Primitives (verified against `orca --help` on this build):
+ * - park    → `orca terminal close --terminal <handle>`: closes the agent's
+ *   terminal. The underlying agent session (Devin/CLI) persists.
+ * - resume  → `orca terminal create --worktree path:<dir> --command
+ *   "devin --resume <id>"`: a fresh terminal in the same worktree resumes the
+ *   recorded Devin session. Only offered when the snapshot carries both.
+ * - notify  → `orca orchestration send --to run:<id> --type status`: a
+ *   non-waking status mail to the owning run, so the orchestrator can see the
+ *   park through the honest existing channel.
+ */
+#[derive(Debug, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum LifecycleRequest {
+    Park {
+        terminal: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    Resume {
+        worktree_path: String,
+        session_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    NotifyParked {
+        run_id: String,
+        agent: String,
+        dispatch_id: Option<String>,
+    },
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LifecycleResult {
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+fn valid_session_id(value: &str) -> bool {
+    (6..=72).contains(&value.len())
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':')
+}
+
+/// A resume target must be an existing absolute directory with no `..`
+/// components. Unlike `valid_worktree_path` it does not require a `.git`
+/// entry: folder workspaces are resumable too.
+fn valid_resume_dir(value: &str) -> bool {
+    let path = Path::new(value);
+    path.is_absolute()
+        && path.is_dir()
+        && path
+            .components()
+            .all(|component| !matches!(component, Component::ParentDir))
+}
+
+/// The agent label lands inside the mail subject/body: bounded length, no
+/// control characters, so it can never smuggle option parsing or newlines.
+fn valid_agent_label(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 160 && value.chars().all(|c| !c.is_control())
+}
+
+fn base(words: &[&str]) -> Vec<String> {
+    let mut argv = vec!["orca".to_string()];
+    argv.extend(words.iter().map(|word| (*word).to_string()));
+    argv.push("--environment".to_string());
+    argv.push("local".to_string());
+    argv
+}
+
+pub fn lifecycle_argv(req: &LifecycleRequest) -> Result<Vec<String>, String> {
+    match req {
+        LifecycleRequest::Park { terminal } => {
+            if !valid_terminal_id(terminal) {
+                return Err("invalid terminal handle".to_string());
+            }
+            let mut argv = base(&["terminal", "close"]);
+            argv.push("--terminal".to_string());
+            argv.push(terminal.clone());
+            argv.push("--json".to_string());
+            Ok(argv)
+        }
+        LifecycleRequest::Resume {
+            worktree_path,
+            session_id,
+        } => {
+            if !valid_resume_dir(worktree_path) {
+                return Err("worktree path is not a resumable directory".to_string());
+            }
+            if !valid_session_id(session_id) {
+                return Err("invalid session id".to_string());
+            }
+            let mut argv = base(&["terminal", "create"]);
+            argv.push("--worktree".to_string());
+            argv.push(format!("path:{worktree_path}"));
+            argv.push("--command".to_string());
+            argv.push(format!("devin --resume {session_id}"));
+            argv.push("--json".to_string());
+            Ok(argv)
+        }
+        LifecycleRequest::NotifyParked {
+            run_id,
+            agent,
+            dispatch_id,
+        } => {
+            if !valid_run_id(run_id) {
+                return Err("invalid run id".to_string());
+            }
+            if !valid_agent_label(agent) {
+                return Err("invalid agent label".to_string());
+            }
+            if let Some(dispatch) = dispatch_id {
+                if !valid_dispatch_id(dispatch) {
+                    return Err("invalid dispatch id".to_string());
+                }
+            }
+            let mut argv = base(&["orchestration", "send"]);
+            argv.push("--to".to_string());
+            argv.push(format!("run:{run_id}"));
+            argv.push("--type".to_string());
+            argv.push("status".to_string());
+            argv.push("--subject".to_string());
+            argv.push(format!("Agent parked: {agent}"));
+            argv.push("--body".to_string());
+            argv.push(format!(
+                "{agent} was parked by the user via Orca Visualiser: its terminal was closed and it \
+                 now shows as a parked ghost. The session may be resumable. This is a status notice \
+                 only — no input was sent to the agent."
+            ));
+            if let Some(dispatch) = dispatch_id {
+                argv.push("--dispatch-id".to_string());
+                argv.push(dispatch.clone());
+            }
+            argv.push("--json".to_string());
+            Ok(argv)
+        }
+    }
+}
+
+pub fn agent_lifecycle_sync(req: LifecycleRequest) -> LifecycleResult {
+    let argv = match lifecycle_argv(&req) {
+        Ok(argv) => argv,
+        Err(error) => {
+            return LifecycleResult {
+                ok: false,
+                error: Some(error),
+            }
+        }
+    };
+    match run_executable(Executable::Orca, &argv) {
+        Err(error) => LifecycleResult {
+            ok: false,
+            error: Some(error),
+        },
+        Ok(output) if output.timed_out => LifecycleResult {
+            ok: false,
+            error: Some("process timed out after 8 seconds".to_string()),
+        },
+        Ok(output) if output.exit_code != Some(0) => {
+            let detail = if output.stderr.trim().is_empty() {
+                output.stdout.trim().to_string()
+            } else {
+                output.stderr.trim().to_string()
+            };
+            LifecycleResult {
+                ok: false,
+                error: Some(if detail.is_empty() {
+                    format!("process exited with code {:?}", output.exit_code)
+                } else {
+                    detail.chars().take(500).collect()
+                }),
+            }
+        }
+        Ok(_) => LifecycleResult {
+            ok: true,
+            error: None,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn argv(req: LifecycleRequest) -> Result<Vec<String>, String> {
+        lifecycle_argv(&req)
+    }
+
+    #[test]
+    fn park_builds_terminal_close() {
+        let out = argv(LifecycleRequest::Park {
+            terminal: "term_abc-123_XYZ".to_string(),
+        })
+        .expect("valid terminal");
+        assert_eq!(
+            out,
+            vec![
+                "orca",
+                "terminal",
+                "close",
+                "--environment",
+                "local",
+                "--terminal",
+                "term_abc-123_XYZ",
+                "--json"
+            ]
+        );
+    }
+
+    #[test]
+    fn park_rejects_non_terminal_handles() {
+        for bad in [
+            "",
+            "term_",
+            "ctx_0123456789ab",
+            "term_$(rm -rf /)",
+            "term_a;b",
+            "term spaces",
+        ] {
+            let req = LifecycleRequest::Park {
+                terminal: bad.to_string(),
+            };
+            assert!(argv(req).is_err(), "expected rejection for {bad:?}");
+        }
+    }
+
+    #[test]
+    fn resume_rejects_bad_inputs() {
+        let good_dir = std::env::temp_dir().to_string_lossy().to_string();
+        for (dir, session) in [
+            ("relative/dir", "sess_abc123"),
+            (good_dir.as_str(), ""),
+            (good_dir.as_str(), "id with spaces"),
+            (good_dir.as_str(), "a"),
+        ] {
+            let req = LifecycleRequest::Resume {
+                worktree_path: dir.to_string(),
+                session_id: session.to_string(),
+            };
+            assert!(argv(req).is_err(), "expected rejection for {dir} {session}");
+        }
+    }
+
+    #[test]
+    fn resume_builds_terminal_create_for_real_dir() {
+        let dir = std::env::temp_dir().to_string_lossy().to_string();
+        let out = argv(LifecycleRequest::Resume {
+            worktree_path: dir.clone(),
+            session_id: "sess_0123456789abcdef".to_string(),
+        })
+        .expect("valid resume");
+        assert!(out.contains(&format!("path:{dir}")));
+        assert!(out.contains(&"devin --resume sess_0123456789abcdef".to_string()));
+        assert_eq!(&out[1..3], &["terminal", "create"]);
+    }
+
+    #[test]
+    fn notify_builds_status_mail() {
+        let out = argv(LifecycleRequest::NotifyParked {
+            run_id: "run_0123456789ab".to_string(),
+            agent: "SWE-2.1 Max".to_string(),
+            dispatch_id: Some("ctx_0123456789ab".to_string()),
+        })
+        .expect("valid notify");
+        assert_eq!(&out[1..3], &["orchestration", "send"]);
+        assert!(out.contains(&"run:run_0123456789ab".to_string()));
+        assert!(out.contains(&"status".to_string()));
+        assert!(out.contains(&"ctx_0123456789ab".to_string()));
+    }
+
+    #[test]
+    fn notify_rejects_bad_ids_and_labels() {
+        for (run_id, agent, dispatch) in [
+            ("run_bad", "agent", None),
+            ("run_0123456789ab", "", None),
+            ("run_0123456789ab", "line\nbreak", None),
+            ("run_0123456789ab", "agent", Some("ctx_bad")),
+        ] {
+            let req = LifecycleRequest::NotifyParked {
+                run_id: run_id.to_string(),
+                agent: agent.to_string(),
+                dispatch_id: dispatch.map(|d| d.to_string()),
+            };
+            assert!(argv(req).is_err(), "expected rejection");
+        }
+    }
+
+    #[test]
+    fn unknown_ops_fail_deserialization() {
+        let parsed: Result<LifecycleRequest, _> =
+            serde_json::from_str(r#"{"op":"kill","target":"x"}"#);
+        assert!(parsed.is_err());
+    }
+}

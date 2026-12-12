@@ -7,7 +7,7 @@ export type DataMode = 'live' | 'demo' | 'stress';
 
 export type AgentKind = 'devin' | 'claude' | 'codex' | (string & {});
 
-export type AgentState = 'working' | 'idle' | 'waiting' | 'done' | 'failed' | 'unknown';
+export type AgentState = 'working' | 'idle' | 'waiting' | 'done' | 'failed' | 'unknown' | 'parked';
 
 export type NodeRole = 'coordinator' | 'worker' | 'agent';
 
@@ -455,8 +455,26 @@ export interface MachineStatus {
   settings: MachineSettings;
 }
 
+/**
+ * The instrument's write path: the only agent-lifecycle operations the bridge
+ * will ever run, picked from a fixed list with validated arguments. The Rust
+ * side re-validates everything; there is no free-form input.
+ */
+export type LifecycleRequest =
+  | { op: 'park'; terminal: string }
+  | { op: 'resume'; worktreePath: string; sessionId: string }
+  | { op: 'notifyParked'; runId: string; agent: string; dispatchId?: string };
+
+export interface LifecycleResult {
+  ok: boolean;
+  /** Combined stderr/stdout when ok is false. */
+  error: string | null;
+}
+
 export interface Bridge {
   readSource(req: SourceRequest): Promise<SourceResult>;
+  /** Present only where lifecycle control is supported (the native bridge). */
+  agentLifecycle?(req: LifecycleRequest): Promise<LifecycleResult>;
   devinMaxRowId(): Promise<number>;
   devinSessions(sinceSec: number): Promise<DevinSessionRow[]>;
   devinUsageTotals(sessionId: string, upToRowId: number): Promise<DevinUsageTotal[]>;

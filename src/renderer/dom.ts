@@ -35,6 +35,7 @@ export interface StageRefs {
   shellTitle: HTMLElement;
   shellStatus: HTMLElement;
   shellTail: HTMLElement;
+  shellActions: HTMLElement;
   feedPanel: HTMLElement;
   feedList: HTMLElement;
   feedClip: HTMLElement;
@@ -117,6 +118,13 @@ export function buildStage(root: HTMLElement): StageRefs {
       <span class="shell-status" data-kind="none">no selection</span>
     </div>
     <pre class="shell-tail" tabindex="0">click an agent on the wheel — or a row in the RAM list — to tail its terminal</pre>
+    <div class="shell-actions" hidden>
+      <button type="button" class="shell-act" data-lc="park">park</button>
+      <button type="button" class="shell-act" data-lc="resume">resume</button>
+      <button type="button" class="shell-act" data-lc="dismiss">dismiss</button>
+      <span class="shell-act-note"></span>
+      <button type="button" class="shell-act shell-ghosts" data-lc="toggleGhosts" hidden></button>
+    </div>
   </section>
 
   <section class="panel feed" aria-label="Event feed">
@@ -179,6 +187,7 @@ export function buildStage(root: HTMLElement): StageRefs {
     shellTitle: q('.shell-title'),
     shellStatus: q('.shell-status'),
     shellTail: q('.shell-tail'),
+    shellActions: q('.shell-actions'),
     feedPanel: q('.feed'),
     feedList: q('.feed-list'),
     feedClip: q('.feed-clip'),

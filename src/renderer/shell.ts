@@ -1,27 +1,81 @@
 import type { AgentNode, ShellUpdate } from '../shared/contract';
+import type { LifecycleView } from '../lifecycle';
 import { agentName, modelLabel, taskLabel, truncate } from './format';
 import type { VizState } from '../shared/contract';
 
 const MAX_RENDERED = 260;
 
+const NOTIFY_TEXT: Record<string, string> = {
+  pending: 'notifying orchestrator…',
+  sent: 'orchestrator notified',
+  failed: 'orchestrator not notified',
+  skipped: 'no orchestrator to notify',
+};
+
 /**
- * Read-only live shell for the selected agent. A <pre> of scrollback lines —
- * nothing here can type into the terminal; it only renders what the source
- * read. Auto-follows while pinned to the bottom.
+ * Live shell for the selected agent. A <pre> of scrollback lines — the shell
+ * itself is still read-only and renders only what the source read. Below it
+ * sits the instrument's gated write surface: park / resume / dismiss and the
+ * hidden-ghosts toggle, each a fixed lifecycle op (never free-form input).
  */
 export class ShellPanel {
+  onAction: ((kind: string) => void) | null = null;
   private following = true;
   private lastKey = '';
+  private actPark: HTMLButtonElement;
+  private actResume: HTMLButtonElement;
+  private actDismiss: HTMLButtonElement;
+  private actGhosts: HTMLButtonElement;
+  private actNote: HTMLElement;
 
   constructor(
     private root: HTMLElement,
     private title: HTMLElement,
     private status: HTMLElement,
     private tail: HTMLElement,
+    private actions: HTMLElement,
   ) {
     tail.addEventListener('scroll', () => {
       this.following = tail.scrollTop + tail.clientHeight >= tail.scrollHeight - 6;
     });
+    this.actPark = actions.querySelector<HTMLButtonElement>('[data-lc="park"]')!;
+    this.actResume = actions.querySelector<HTMLButtonElement>('[data-lc="resume"]')!;
+    this.actDismiss = actions.querySelector<HTMLButtonElement>('[data-lc="dismiss"]')!;
+    this.actGhosts = actions.querySelector<HTMLButtonElement>('[data-lc="toggleGhosts"]')!;
+    this.actNote = actions.querySelector<HTMLElement>('.shell-act-note')!;
+    actions.addEventListener('click', (event) => {
+      const btn = (event.target as Element).closest<HTMLElement>('[data-lc]');
+      if (btn && !(btn as HTMLButtonElement).disabled) this.onAction?.(btn.dataset.lc!);
+    });
+  }
+
+  /** Reflect what the selected agent allows: park, resume, dismiss, ghost toggle. */
+  setLifecycle(view: LifecycleView): void {
+    this.actions.hidden = !view.enabled;
+    if (!view.enabled) return;
+    const busy = view.busy;
+    this.actPark.hidden = view.phase !== 'live';
+    this.actPark.disabled = busy || !view.canPark;
+    this.actPark.title = view.parkReason ?? 'park this agent: close its terminal, keep it as a ghost';
+    this.actResume.hidden = view.phase !== 'parked';
+    this.actResume.disabled = busy || !view.canResume;
+    this.actResume.title = view.resumeReason ?? 'resume this agent in a new terminal';
+    this.actDismiss.hidden = view.phase !== 'parked';
+    this.actDismiss.disabled = busy || !view.canDismiss;
+    this.actDismiss.title = 'hide this ghost from the ring (view only — reversible)';
+
+    let note = '';
+    if (view.error) note = view.error;
+    else if (view.phase === 'parked' && view.notify) {
+      note = NOTIFY_TEXT[view.notify] ?? '';
+      if (view.notify === 'failed' && view.notifyError) note = `${note}: ${truncate(view.notifyError, 60)}`;
+    }
+    this.actNote.textContent = note;
+    this.actNote.title = view.notifyError ?? '';
+
+    this.actGhosts.hidden = view.hiddenCount === 0;
+    this.actGhosts.disabled = false;
+    this.actGhosts.textContent = view.showHidden ? `hide ${view.hiddenCount} dismissed` : `show ${view.hiddenCount} dismissed`;
   }
 
   /** Show the panel for `node`; clears until the first shell update lands. */

@@ -53,6 +53,8 @@ failed    #cf5b57   muted red
 stall     #ff5c1f   HOT orange — the only saturated color in the app
 added     #58a67e   diff green
 removed   #cf5b57   diff red
+parked    #5b5b56   ghost gray — deliberately dead, dimmer than idle; a parked agent
+                    earns no new hue, it earns absence
 ```
 
 Feed tags: neutral gray by default; only DONE green, FAIL red, STALL hot orange
@@ -109,6 +111,31 @@ The liquid-glass island stays — it is the user's chosen feature and the one ta
 element in a flat world. Retheme it monochrome: frosted graphite glass, paper-white
 glyphs/text, no colored tint. State semantics inside controls (the mode tabs) follow
 the same rules as the rest.
+
+## The control surface: lifecycle, deliberately gated
+
+The instrument is no longer purely observational: the user can park a live agent,
+keep it on the ring as a ghost, dismiss the ghost from view, and resume it. This is
+a law, not a feature list:
+
+- **The write path is a closed set.** Park, resume, dismiss-view and one honest
+  status notice to the owning run — nothing else exists. Every op runs through the
+  Rust bridge as a fixed argv from an allowlist, re-validated there; there is no
+  free-form input anywhere on this path, and `readonly-guard.test.ts` still fails
+  the build if a mutation verb appears outside `bridge/lifecycle.rs`. The app can
+  never type into an agent, send a task, or move its own data off the machine.
+- **Park asks first.** A deliberate confirm step — real buttons, Escape cancels,
+  focus lands on cancel — states what parking does and warns when the agent looks
+  mid-work.
+- **A parked agent is a ghost, not a deletion.** It stays on the ring: near-empty
+  dot density, the x state mark in ghost gray, zero RAM in the per-agent list, no
+  stall alarm (a parked agent is not stalling — it is asleep by the user's hand).
+  It never counts as running, but it is counted: the ring caption reads
+  "n parked". Dismissed ghosts hide by view filter only and always have a way
+  back (the show/hide toggle in the shell panel).
+- **Resume is a real primitive**, never a cosmetic one: a new terminal in the
+  agent's own worktree running `devin --resume <session>`. Offered only when the
+  session data exists; failures surface as honest text in the panel.
 
 ## RAM chart
 

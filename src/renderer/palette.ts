@@ -21,6 +21,7 @@ export const STATE_HEX: Record<AgentState, string> = {
   done: '#58a67e',
   failed: '#cf5b57',
   unknown: '#6e6e6a',
+  parked: '#5b5b56',
 };
 
 export const STATE_LABEL: Record<AgentState, string> = {
@@ -30,6 +31,7 @@ export const STATE_LABEL: Record<AgentState, string> = {
   done: 'done',
   failed: 'failed',
   unknown: 'unknown',
+  parked: 'parked',
 };
 
 export const STALL_HEX = '#ff5c1f';
@@ -78,7 +80,7 @@ export const OUTCOME_WORD: Record<ReportOutcome, string> = {
   unknown: 'Unknown',
 };
 
-export const STATE_ORDER: readonly AgentState[] = ['working', 'idle', 'waiting', 'done', 'failed', 'unknown'];
+export const STATE_ORDER: readonly AgentState[] = ['working', 'idle', 'waiting', 'done', 'failed', 'unknown', 'parked'];
 
 export const STATE_RGB: Record<AgentState, RGB> = {
   working: hexToRgb(STATE_HEX.working),
@@ -87,4 +89,5 @@ export const STATE_RGB: Record<AgentState, RGB> = {
   done: hexToRgb(STATE_HEX.done),
   failed: hexToRgb(STATE_HEX.failed),
   unknown: hexToRgb(STATE_HEX.unknown),
+  parked: hexToRgb(STATE_HEX.parked),
 };

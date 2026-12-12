@@ -160,9 +160,12 @@ export class Hud {
       r.topSpendWrap.hidden = true;
     }
 
-    const workers = state.agents.filter((a) => a.role === 'worker').length;
+    const workers = state.agents.filter((a) => a.role === 'worker' && a.state !== 'parked').length;
+    const parked = state.agents.filter((a) => a.state === 'parked').length;
     const others = state.agents.filter((a) => a.role === 'agent').length;
-    r.wheelSub.textContent = state.run ? `${workers} workers, ${state.branches.length} branches${others ? `, ${others} other` : ''}` : 'no run';
+    r.wheelSub.textContent = state.run
+      ? `${workers} workers, ${state.branches.length} branches${others ? `, ${others} other` : ''}${parked ? `, ${parked} parked` : ''}`
+      : 'no run';
 
     r.runTitle.textContent = state.run?.objective ?? 'Waiting for an Orca run';
     this.renderVerdict(state, now);

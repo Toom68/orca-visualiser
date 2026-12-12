@@ -31,7 +31,7 @@ export function agentRamRows(state: VizState, max = 14): RamAgentList {
   let peak = 0;
   let attributed = 0;
   for (const a of state.agents) {
-    const dead = a.state === 'done' || a.state === 'failed' || a.state === 'unknown';
+    const dead = a.state === 'done' || a.state === 'failed' || a.state === 'unknown' || a.state === 'parked';
     const bytes = dead ? null : a.memoryBytes;
     if (bytes !== null) {
       attributed += 1;
@@ -113,14 +113,14 @@ export class RamAgentListView {
     li.dataset.agentId = r.id;
     li.dataset.dead = r.dead ? '1' : '0';
     li.dataset.selected = r.id === this.selectedId ? '1' : '0';
-    li.title = `${r.name}${r.task ? ` — ${r.task}` : ''}${r.dead ? ` (${r.state})` : ''}${r.bytes !== null ? `, ${formatGb(r.bytes)}` : ''}`;
+    li.title = `${r.name}${r.task ? ` — ${r.task}` : ''}${r.dead ? ` (${r.state})` : ''}${r.bytes !== null ? `, ${formatGb(r.bytes)}` : ''}${r.state === 'parked' ? ', 0.0 GB' : ''}`;
 
     const name = document.createElement('span');
     name.className = 'ram-agent-name';
     name.textContent = r.task ? `${r.name} · ${r.task}` : r.name;
     const value = document.createElement('span');
     value.className = 'ram-agent-value';
-    value.textContent = r.bytes === null ? 'n/a' : `${(r.bytes / GB).toFixed(1)}`;
+    value.textContent = r.state === 'parked' ? 'parked' : r.bytes === null ? 'n/a' : `${(r.bytes / GB).toFixed(1)}`;
     const meter = document.createElement('span');
     meter.className = 'ram-agent-meter';
     const fill = document.createElement('i');
