@@ -91,6 +91,29 @@ export interface OrcaWorkerShow {
   waitingOnHuman: string | null;
   /** `observation.agentWait` — proof the worker is parked on a human prompt. */
   agentWait: unknown;
+  /**
+   * Agent kind recorded at dispatch time: `worker-show --full`'s
+   * `projection.provider.id`, falling back to the launch record's effective
+   * agent. Null in every concise view seen so far — identity there only ever
+   * reaches us via the terminal link.
+   */
+  agent: string | null;
+  /** Model recorded at launch (`projection.provider.model` / launch record). */
+  model: string | null;
+  /** Host the dispatch ran on: `projection.host.id`, dispatch `host_scope`, or the concise `server`. */
+  host: string | null;
+  /** `terminal.agentIdentity` inside the --full record. */
+  agentIdentity: string | null;
+  /** `tabId:leafId` of the agent terminal (dispatch `assignee_pane_key`). */
+  paneKey: string | null;
+  /** Dispatch `assignee_handle` — the terminal the task was handed to. */
+  assigneeHandle: string | null;
+  /** Dispatch `process_incarnation` — `worktreeId@@pty:incarnationId` of the agent terminal. */
+  processIncarnation: string | null;
+  /** Passive progress note (newer concise views). */
+  note: string | null;
+  /** Last report summary (newer concise views). */
+  lastReport: string | null;
   progress: unknown;
 }
 
@@ -100,10 +123,26 @@ export interface OrcaTerminal {
   agentIdentity: string | null;
   worktreeId: string | null;
   worktreePath: string | null;
+  /** `refs/heads/...` of the checkout backing this terminal. */
+  branch: string | null;
   title: string | null;
   connected: boolean;
   executionHostId: string | null;
   lastOutputAt: number | null;
+  /** `worktreeId@@seq` — matches dispatch `process_incarnation`'s left side. */
+  ptyId: string | null;
+  /** Matches dispatch `process_incarnation`'s right side. */
+  incarnationId: string | null;
+  /** `tabId:leafId` — the same pane key `agent list` and dispatch `assignee_pane_key` carry. */
+  paneKey: string | null;
+  /** Environment whose `terminal list` produced this row; null/'local' for local rows. Set by the collector, not the parser. */
+  environmentId: string | null;
+  environmentName: string | null;
+}
+
+export interface OrcaEnvironment {
+  id: string;
+  name: string;
 }
 
 export interface OrcaDispatchShow {
@@ -119,6 +158,10 @@ export interface OrcaDispatchShow {
   creatorPaneKey: string | null;
   depth: number | null;
   hostScope: string | null;
+  /** hostScope's `hostId` decoded (`local`, or a paired environment id). */
+  hostId: string | null;
+  /** `worktreeId@@pty:incarnationId` of the assignee terminal. */
+  processIncarnation: string | null;
 }
 
 export interface MemorySession {
@@ -290,7 +333,8 @@ export function parseWorkersSource(input: unknown): OrcaWorker[] {
       terminal: nullableText(worker.terminal),
       terminalState: nullableText(worker.terminalState),
       workspace: nullableText(worker.workspace),
-      host: text(worker.host, 'unknown'),
+      // Newer worker rows name the host `server` or `environment` instead of `host`.
+      host: text(worker.host) || nullableText(worker.server) || nullableText(worker.environment) || 'unknown',
       coordinatedFrom: nullableText(worker.coordinatedFrom),
       attention: stringArray(worker.attention),
     }))
@@ -335,26 +379,99 @@ export function parseInboxSource(input: unknown): OrcaInboxMessage[] {
     .filter((message) => message.id.length > 0);
 }
 
+function nestedRecord(record: Record<string, unknown> | null, key: string): Record<string, unknown> | null {
+  const value = record?.[key];
+  return isRecord(value) ? value : null;
+}
+
+/** host_scope arrives as a JSON-encoded string on this build, an object on others. */
+function hostScopeHostId(value: unknown): string | null {
+  let scope: unknown = value;
+  if (typeof scope === 'string') {
+    try {
+      scope = JSON.parse(scope);
+    } catch {
+      return null;
+    }
+  }
+  if (!isRecord(scope)) {
+    return null;
+  }
+  return nullableText(scope.hostId ?? scope.host_id);
+}
+
+/**
+ * `worker-show` is asked for with `--full`, which nests the complete record
+ * (`dispatch`, `worker`, `projection`, `terminal`, `observation`); concise
+ * output — flat on this build, further reduced on newer ones — fills only the
+ * top-level reads. Every field therefore prefers the flat key and falls back
+ * into the nested records.
+ */
 export function parseWorkerShowSource(input: unknown): OrcaWorkerShow {
   const result = resultRecord(input, 'workerShow');
-  const observation = isRecord(result.observation) ? result.observation : null;
+  const observation = nestedRecord(result, 'observation');
+  const dispatch = nestedRecord(result, 'dispatch');
+  const worker = nestedRecord(result, 'worker');
+  const projection = nestedRecord(result, 'projection');
+  const terminalRow = nestedRecord(result, 'terminal');
+  const terminalResource = nestedRecord(result, 'terminalResource');
+  const startOptions = nestedRecord(worker, 'startOptions');
+  const launch = nestedRecord(startOptions, 'launch');
+  const launchEffective = nestedRecord(launch, 'effective');
+  const provider = nestedRecord(projection, 'provider');
+  const projectionHost = nestedRecord(projection, 'host');
+  const projectionWorkspace = nestedRecord(projection, 'workspace');
+  const projectionStage = nestedRecord(projection, 'stage');
+  const projectionLiveness = nestedRecord(projection, 'liveness');
+  const projectionAttention = nestedRecord(projection, 'attention');
+
+  const tabId = nullableText(terminalRow?.tabId);
+  const leafId = nullableText(terminalRow?.leafId);
+  const paneKey =
+    nullableText(dispatch?.assigneePaneKey ?? dispatch?.assignee_pane_key) ??
+    (tabId && leafId ? `${tabId}:${leafId}` : null);
+
   return {
-    dispatchId: text(result.dispatchId),
-    taskId: nullableText(result.taskId),
-    runId: nullableText(result.runId),
-    followUpOf: nullableText(result.followUpOf),
-    state: nullableText(result.state),
-    stage: nullableText(result.stage),
-    liveness: nullableText(result.liveness),
-    activity: nullableText(result.activity),
+    dispatchId: text(result.dispatchId) || text(dispatch?.id),
+    taskId: nullableText(result.taskId) ?? nullableText(dispatch?.taskId ?? dispatch?.task_id),
+    runId: nullableText(result.runId) ?? nullableText(dispatch?.runId ?? dispatch?.run_id),
+    followUpOf: nullableText(result.followUpOf) ?? nullableText(dispatch?.followUpOf ?? dispatch?.follow_up_of_dispatch_id),
+    state: nullableText(result.state) ?? nullableText(worker?.state) ?? nullableText(projectionStage?.worker),
+    stage: nullableText(result.stage) ?? nullableText(worker?.stage) ?? nullableText(projectionStage?.detail),
+    liveness: nullableText(result.liveness) ?? nullableText(projectionLiveness?.verdict),
+    activity: nullableText(result.activity) ?? nullableText(projectionStage?.activity),
     lastActivity: nullableText(result.lastActivity),
-    terminal: nullableText(result.terminal),
-    terminalState: nullableText(result.terminalState),
-    workspace: nullableText(result.workspace),
+    terminal:
+      nullableText(result.terminal) ??
+      nullableText(worker?.agentTerminalHandle) ??
+      nullableText(terminalResource?.terminalHandle) ??
+      nullableText(terminalRow?.handle) ??
+      nullableText(dispatch?.assigneeHandle ?? dispatch?.assignee_handle),
+    terminalState: nullableText(result.terminalState) ?? nullableText(terminalResource?.releaseState ?? terminalResource?.terminalState),
+    workspace:
+      nullableText(result.workspace) ??
+      nullableText(worker?.worktreeId) ??
+      nullableText(terminalRow?.worktreeId) ??
+      nullableText(projectionWorkspace?.id),
     coordinatedFrom: nullableText(result.coordinatedFrom),
-    attention: stringArray(result.attention),
+    attention: stringArray(result.attention ?? projectionAttention?.categories),
     waitingOnHuman: nullableText(result.waitingOnHuman),
-    agentWait: observation ? observation.agentWait ?? null : null,
+    agentWait: observation?.agentWait ?? terminalRow?.agentWait ?? null,
+    agent: nullableText(provider?.id) ?? nullableText(launchEffective?.agent) ?? nullableText(startOptions?.agent) ?? nullableText(result.agent),
+    model: nullableText(provider?.model) ?? nullableText(launchEffective?.model) ?? nullableText(result.model),
+    host:
+      nullableText(projectionHost?.id) ??
+      hostScopeHostId(dispatch?.host_scope ?? dispatch?.hostScope) ??
+      nullableText(result.server) ??
+      nullableText(result.host),
+    agentIdentity: nullableText(terminalRow?.agentIdentity) ?? nullableText(result.agentIdentity),
+    paneKey,
+    assigneeHandle: nullableText(dispatch?.assigneeHandle ?? dispatch?.assignee_handle),
+    processIncarnation:
+      nullableText(dispatch?.processIncarnation ?? dispatch?.process_incarnation) ??
+      nullableText(terminalResource?.endpointIncarnation),
+    note: nullableText(result.note),
+    lastReport: nullableText(result.lastReport),
     progress: result.progress,
   };
 }
@@ -362,17 +479,39 @@ export function parseWorkerShowSource(input: unknown): OrcaWorkerShow {
 export function parseTerminalsSource(input: unknown): OrcaTerminal[] {
   const result = resultRecord(input, 'terminals');
   return objectArray(result.terminals)
-    .map((terminal) => ({
-      handle: text(terminal.handle),
-      agentIdentity: nullableText(terminal.agentIdentity),
-      worktreeId: nullableText(terminal.worktreeId),
-      worktreePath: nullableText(terminal.worktreePath),
-      title: nullableText(terminal.title),
-      connected: booleanOr(terminal.connected, true),
-      executionHostId: nullableText(terminal.executionHostId),
-      lastOutputAt: numberOrNull(terminal.lastOutputAt),
-    }))
+    .map((terminal) => {
+      const tabId = nullableText(terminal.tabId);
+      const leafId = nullableText(terminal.leafId);
+      return {
+        handle: text(terminal.handle),
+        agentIdentity: nullableText(terminal.agentIdentity),
+        worktreeId: nullableText(terminal.worktreeId),
+        worktreePath: nullableText(terminal.worktreePath),
+        branch: nullableText(terminal.branch),
+        title: nullableText(terminal.title),
+        connected: booleanOr(terminal.connected, true),
+        executionHostId: nullableText(terminal.executionHostId),
+        lastOutputAt: numberOrNull(terminal.lastOutputAt),
+        ptyId: nullableText(terminal.ptyId),
+        incarnationId: nullableText(terminal.incarnationId),
+        paneKey: tabId && leafId ? `${tabId}:${leafId}` : null,
+        environmentId: null,
+        environmentName: null,
+      };
+    })
     .filter((terminal) => terminal.handle.length > 0);
+}
+
+/** `environment list` — saved paired Orca servers this machine can query. */
+export function parseEnvironmentsSource(input: unknown): OrcaEnvironment[] {
+  const result = resultRecord(input, 'environments');
+  return objectArray(result.environments)
+    .map((environment) => {
+      const id = text(environment.id) || text(environment.name);
+      const name = text(environment.name) || id;
+      return { id, name };
+    })
+    .filter((environment) => environment.id.length > 0);
 }
 
 /** `dispatch-show` returns a snake_case record, unlike the camelCase list verbs. */
@@ -392,6 +531,8 @@ export function parseDispatchShowSource(input: unknown): OrcaDispatchShow {
     creatorPaneKey: nullableText(dispatch.creator_pane_key ?? dispatch.creatorPaneKey),
     depth: numberOrNull(dispatch.depth),
     hostScope: typeof dispatch.host_scope === 'string' ? dispatch.host_scope : isRecord(dispatch.hostScope) ? JSON.stringify(dispatch.hostScope) : nullableText(dispatch.hostScope ?? dispatch.host_scope),
+    hostId: hostScopeHostId(dispatch.host_scope ?? dispatch.hostScope),
+    processIncarnation: nullableText(dispatch.process_incarnation ?? dispatch.processIncarnation),
   };
 }
 

@@ -208,6 +208,15 @@ export function workerShowAt(dispatchId: string, elapsedMs: number): OrcaWorkerS
     attention: state === 'failed' ? ['failed'] : [],
     waitingOnHuman: waiting ? 'yes' : 'no',
     agentWait: waiting ? { kind: 'question' } : null,
+    agent: 'devin',
+    model: 'swe-2-1-max',
+    host: 'local',
+    agentIdentity: 'devin',
+    paneKey: `demo:${worker.dispatchId}`,
+    assigneeHandle: worker.terminal,
+    processIncarnation: `${worker.workspace}@@1:inc_1`,
+    note: null,
+    lastReport: null,
     progress: null,
   };
 }
@@ -221,9 +230,15 @@ export function terminalsAt(elapsedMs: number, nowMs: number): OrcaTerminal[] {
       worktreeId: worker.workspace,
       worktreePath: worker.workspace.slice(worker.workspace.indexOf('::') + 2) || null,
       title: worker.title,
+      branch: 'refs/heads/demo',
       connected: state !== 'succeeded' && state !== 'failed',
       executionHostId: 'local',
       lastOutputAt: state === 'working' ? nowMs - 2_000 : nowMs - 60_000,
+      ptyId: `${worker.workspace}@@1`,
+      incarnationId: 'inc_1',
+      paneKey: `demo:${worker.dispatchId}`,
+      environmentId: 'local',
+      environmentName: 'local',
     };
   });
 }
@@ -247,6 +262,8 @@ export function dispatchShowAt(taskId: string, elapsedMs: number): OrcaDispatchS
     creatorPaneKey: null,
     depth: 1,
     hostScope: 'local',
+    hostId: 'local',
+    processIncarnation: `${worker.workspace}@@1:inc_1`,
   };
 }
 

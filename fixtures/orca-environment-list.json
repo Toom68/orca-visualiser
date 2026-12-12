@@ -1,0 +1,10 @@
+{
+  "id": "local",
+  "ok": true,
+  "result": {
+    "environments": []
+  },
+  "_meta": {
+    "runtimeId": "local"
+  }
+}

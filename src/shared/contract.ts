@@ -168,7 +168,7 @@ export interface Marker {
   label: string;
 }
 
-export type SourceName = 'agents' | 'runs' | 'workers' | 'tasks' | 'inbox' | 'terminals' | 'dispatches' | 'memory' | 'git' | 'devin';
+export type SourceName = 'agents' | 'runs' | 'workers' | 'tasks' | 'inbox' | 'terminals' | 'remoteTerminals' | 'environments' | 'dispatches' | 'memory' | 'git' | 'devin';
 
 export interface SourceStatus {
   ok: boolean;
@@ -320,8 +320,10 @@ export type SourceRequest =
   | { source: 'inbox'; runId: string; limit: number }
   | { source: 'workerShow'; dispatchId: string }
   | { source: 'dispatchShow'; taskId: string }
-  | { source: 'terminals' }
-  | { source: 'terminalRead'; terminal: string; cursor?: number | null; limit?: number }
+  /** `environment` selects a saved paired Orca server (id or name); absent = local. */
+  | { source: 'terminals'; environment?: string }
+  | { source: 'environments' }
+  | { source: 'terminalRead'; terminal: string; cursor?: number | null; limit?: number; environment?: string }
   | { source: 'memory' }
   | { source: 'devinModels' }
   | { source: 'gitStats'; worktreePath: string };

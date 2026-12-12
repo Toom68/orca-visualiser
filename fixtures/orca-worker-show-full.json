@@ -1,0 +1,236 @@
+{
+  "id": "bd907a7b-3882-4e19-a930-099e9c3cf09c",
+  "ok": true,
+  "result": {
+    "dispatch": {
+      "id": "ctx_dffab40755da",
+      "runId": "run_ab8c1bc27583",
+      "taskId": "task_0d5246ec2cf0",
+      "task_id": "task_0d5246ec2cf0",
+      "contractVersion": 1,
+      "assigneeHandle": "term_92fdcd62-031c-4580-a4d6-2f16e2743751",
+      "assigneePaneKey": "bd8c7c26-907d-4c13-bcb1-b5e13343e353:500624fc-3a99-4c37-afbd-e9878c1e1ff4",
+      "processIncarnation": "91a09303-9eff-4846-8339-af3580ba29d8::C:/Users/Ben/orca/workspaces/orca-visualiser/borrow-w-identity2-finish-the-identit-499b@@730fba13:07cfc34a-ec63-40ab-912a-2b1818eca78f",
+      "capabilityRevokedAt": null,
+      "retryOfDispatchId": null,
+      "creatorDispatchId": null,
+      "followUpOf": null,
+      "hostScope": {
+        "kind": "local",
+        "hostId": "local"
+      },
+      "status": "dispatched",
+      "failureCount": 0,
+      "lastFailure": null,
+      "terminationReason": null,
+      "depth": 1,
+      "dispatchedAt": "2026-12-12 05:06:31",
+      "completedAt": null,
+      "createdAt": "2026-12-12 05:06:31",
+      "lastHeartbeatAt": null,
+      "progressNote": null,
+      "progressUpdatedAt": null
+    },
+    "worker": {
+      "dispatchId": "ctx_dffab40755da",
+      "runtimeEpoch": "427e1413-e4a4-4009-b46b-dce9811e97d5",
+      "state": "ready",
+      "stage": "input_accepted",
+      "worktreeId": "91a09303-9eff-4846-8339-af3580ba29d8::C:/Users/Ben/orca/workspaces/orca-visualiser/borrow-w-identity2-finish-the-identit-499b",
+      "agentTerminalHandle": "term_92fdcd62-031c-4580-a4d6-2f16e2743751",
+      "setupState": "not_configured",
+      "effects": [
+        {
+          "kind": "worktree",
+          "action": "created_top_level",
+          "id": "91a09303-9eff-4846-8339-af3580ba29d8::C:/Users/Ben/orca/workspaces/orca-visualiser/borrow-w-identity2-finish-the-identit-499b",
+          "name": "borrow-w-identity2-finish-the-identit-499b",
+          "createdAt": 1797051994079,
+          "hostScope": "{\"kind\":\"local\",\"hostId\":\"local\"}"
+        },
+        {
+          "kind": "terminal",
+          "role": "agent",
+          "action": "created",
+          "id": "term_92fdcd62-031c-4580-a4d6-2f16e2743751",
+          "tabId": "bd8c7c26-907d-4c13-bcb1-b5e13343e353",
+          "leafId": "500624fc-3a99-4c37-afbd-e9878c1e1ff4"
+        },
+        {
+          "kind": "setup",
+          "action": "skip",
+          "requested": "inherit",
+          "effective": "skip",
+          "source": "orchestration_default",
+          "hookFound": false,
+          "startupPolicy": "start-immediately",
+          "state": "not_configured"
+        },
+        {
+          "kind": "dispatch_input",
+          "role": "agent",
+          "id": "term_92fdcd62-031c-4580-a4d6-2f16e2743751",
+          "state": "accepted"
+        }
+      ],
+      "residualResources": [
+        {
+          "kind": "worktree",
+          "action": "created_top_level",
+          "id": "91a09303-9eff-4846-8339-af3580ba29d8::C:/Users/Ben/orca/workspaces/orca-visualiser/borrow-w-identity2-finish-the-identit-499b",
+          "name": "borrow-w-identity2-finish-the-identit-499b",
+          "createdAt": 1797051994079,
+          "hostScope": "{\"kind\":\"local\",\"hostId\":\"local\"}"
+        },
+        {
+          "kind": "terminal",
+          "role": "agent",
+          "action": "created",
+          "id": "term_92fdcd62-031c-4580-a4d6-2f16e2743751",
+          "tabId": "bd8c7c26-907d-4c13-bcb1-b5e13343e353",
+          "leafId": "500624fc-3a99-4c37-afbd-e9878c1e1ff4"
+        }
+      ],
+      "startOptions": {
+        "worktree": "new-top-level",
+        "mode": {
+          "mode": "terminal",
+          "preferred": "terminal",
+          "reason": "user_default",
+          "detail": "Started a terminal agent worker, the default for new agent tabs in your settings."
+        },
+        "resolvedWorktreeId": null,
+        "name": "borrow-w-identity2-finish-the-identit-499b",
+        "repo": "id:91a09303-9eff-4846-8339-af3580ba29d8",
+        "baseBranch": null,
+        "terminal": null,
+        "agent": "devin",
+        "launch": {
+          "requested": {
+            "agent": "devin",
+            "model": null,
+            "effort": null
+          },
+          "effective": {
+            "agent": "devin",
+            "model": null,
+            "effort": null
+          }
+        },
+        "timeoutMs": 60000,
+        "setup": "run",
+        "setupSource": "orchestration_default"
+      },
+      "lastError": null,
+      "createdAt": "2026-12-12 05:06:31",
+      "updatedAt": "2026-12-12T05:06:52.185Z"
+    },
+    "projection": {
+      "id": "ctx_dffab40755da",
+      "dispatchId": "ctx_dffab40755da",
+      "taskId": "task_0d5246ec2cf0",
+      "runId": "run_ab8c1bc27583",
+      "role": "worker",
+      "parent": null,
+      "provider": {
+        "id": "devin",
+        "model": null
+      },
+      "host": {
+        "kind": "local",
+        "id": "local"
+      },
+      "workspace": {
+        "id": "91a09303-9eff-4846-8339-af3580ba29d8::C:/Users/Ben/orca/workspaces/orca-visualiser/borrow-w-identity2-finish-the-identit-499b",
+        "kind": "folder_or_worktree"
+      },
+      "stage": {
+        "worker": "ready",
+        "dispatch": "dispatched",
+        "detail": "input_accepted",
+        "activity": "working"
+      },
+      "outcome": "in_progress",
+      "liveness": {
+        "verdict": "live",
+        "observedAt": 1797052418600,
+        "source": "agent_status"
+      },
+      "evidence": {
+        "durable": true,
+        "liveStatus": "fresh",
+        "lastObservedAt": 1797052418600
+      },
+      "resource": {
+        "state": "owned",
+        "id": "wtr_c8c96cdba084",
+        "ownerDispatchId": "ctx_dffab40755da",
+        "releaseState": "retained",
+        "terminalState": "retained"
+      },
+      "nextAction": {
+        "kind": "none",
+        "argv": []
+      },
+      "attention": {
+        "categories": [],
+        "requiresAction": false
+      }
+    },
+    "handedOnTo": null,
+    "terminalResource": {
+      "id": "wtr_c8c96cdba084",
+      "ownershipState": "owned",
+      "releaseState": "retained",
+      "retainedReason": "user_requested",
+      "terminalHandle": "term_92fdcd62-031c-4580-a4d6-2f16e2743751",
+      "worktreeId": "91a09303-9eff-4846-8339-af3580ba29d8::C:/Users/Ben/orca/workspaces/orca-visualiser/borrow-w-identity2-finish-the-identit-499b",
+      "endpointId": "427e1413-e4a4-4009-b46b-dce9811e97d5",
+      "endpointIncarnation": "91a09303-9eff-4846-8339-af3580ba29d8::C:/Users/Ben/orca/workspaces/orca-visualiser/borrow-w-identity2-finish-the-identit-499b@@730fba13:07cfc34a-ec63-40ab-912a-2b1818eca78f",
+      "originDispatchId": "ctx_dffab40755da",
+      "ownerDispatchId": "ctx_dffab40755da",
+      "priorOwnerDispatchIds": [],
+      "releaseRequestedAt": null,
+      "releaseCompletedAt": null,
+      "releaseError": null,
+      "recoveryAttemptCount": 0,
+      "lastRecoveryAt": null,
+      "autoReleaseAt": null,
+      "archive": {
+        "source": null,
+        "status": null
+      }
+    },
+    "terminal": {
+      "handle": "term_92fdcd62-031c-4580-a4d6-2f16e2743751",
+      "ptyId": "91a09303-9eff-4846-8339-af3580ba29d8::C:/Users/Ben/orca/workspaces/orca-visualiser/borrow-w-identity2-finish-the-identit-499b@@730fba13",
+      "incarnationId": "07cfc34a-ec63-40ab-912a-2b1818eca78f",
+      "orphaned": false,
+      "worktreeId": "91a09303-9eff-4846-8339-af3580ba29d8::C:/Users/Ben/orca/workspaces/orca-visualiser/borrow-w-identity2-finish-the-identit-499b",
+      "worktreePath": "C:/Users/Ben/orca/workspaces/orca-visualiser/borrow-w-identity2-finish-the-identit-499b",
+      "branch": "refs/heads/ov-identity2",
+      "tabId": "bd8c7c26-907d-4c13-bcb1-b5e13343e353",
+      "leafId": "500624fc-3a99-4c37-afbd-e9878c1e1ff4",
+      "title": "⠋ Devin",
+      "connected": true,
+      "writable": true,
+      "lastOutputAt": 1797052419148,
+      "preview": "⡤⠀ have the full picture now. Let me set up the task list and capture real fixtures first.",
+      "executionHostId": "local",
+      "agentIdentity": "devin",
+      "paneRuntimeId": -1,
+      "rendererGraphEpoch": 0,
+      "agentWait": null
+    },
+    "observation": {
+      "status": "live",
+      "exactWorker": true,
+      "agentWait": null
+    },
+    "autoReleaseAt": null,
+    "coordinatedFrom": "PEECEE"
+  },
+  "_meta": {
+    "runtimeId": "427e1413-e4a4-4009-b46b-dce9811e97d5"
+  }
+}
