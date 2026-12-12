@@ -2,8 +2,11 @@
 // Asserts drag pans the map, Shift-drag still rotates, wheel zoom is a real
 // spatial zoom (inter-node screen distance grows, anchored at the cursor),
 // click selects a node, click on empty space deselects, clicking an idle
-// chip expands its pool, the project filter removes rings, reset view
-// restores pan+zoom+rotation, and double-click fires the Orca focus path.
+// chip expands its pool, dragging along a ring's orbit spins that ring with
+// release inertia, the project filter removes rings, reset view restores
+// pan+zoom+rotation+spins, double-click fires the Orca focus path, the
+// floating cluster's minimal toggle swaps the bottom row for a RAM strip,
+// and the column splitters reweight bottom panels.
 // Usage: node scripts/interact.mjs [url]
 // Env: CAP_W/CAP_H (default 1920x1080).
 import { spawn } from 'node:child_process';
@@ -131,6 +134,10 @@ try {
         let best = null, bestD = -1;
         for (let y = 30; y < rect.h - 30; y += 30)
           for (let x = 30; x < rect.w - 30; x += 30) {
+            // Ring orbit bands are spin handles now, not empty space — a point
+            // within ~14px of an orbit line fails "empty".
+            const onOrbit = rings.some((g) => Math.abs(Math.hypot(g.x - x, g.y - y) - g.r) < 14);
+            if (onOrbit) continue;
             const d = Math.min(...blockers.map((n) => Math.hypot(n.x - x, n.y - y) - n.r));
             if (d > bestD) { bestD = d; best = { x, y }; }
           }
@@ -140,8 +147,28 @@ try {
     return empty;
   };
 
+  // --- 0. floating cluster + dot-matrix counters -------------------------
+  const chrome = await evalJs(
+    `(() => {
+      const cluster = document.querySelector('.controls-cluster');
+      const buttons = [...document.querySelectorAll('.cluster-btn')].map((b) => b.className);
+      const numCanvas = document.querySelector('.stats .num canvas');
+      return {
+        cluster: !!cluster,
+        topbar: !!document.querySelector('.topbar'),
+        buttons,
+        dotNums: [...document.querySelectorAll('.stats .num canvas')].length,
+        numFallback: !numCanvas,
+      };
+    })()`,
+  );
+  check('floating cluster, no top bar', chrome.cluster && !chrome.topbar, `buttons=${chrome.buttons.length}`);
+  check('cluster holds reset/minimal/fullscreen', chrome.buttons.some((b) => b.includes('view-reset')) && chrome.buttons.some((b) => b.includes('min-toggle')) && chrome.buttons.some((b) => b.includes('fs-toggle')), chrome.buttons.join(','));
+  check('dot-matrix stat counters', chrome.dotNums >= 5, `canvases=${chrome.dotNums}`);
+
   // --- 1. click selects a node ------------------------------------------
   let cur = await snapshot();
+  const defaultZoom = (JSON.parse(await evalJs('JSON.stringify(window.__ovCamera())'))).zoomIndex;
   // Aim at a satellite: fixture satellites never change state, while workers
   // churn — a mid-transition worker could sink into the pool between fetch
   // and click.
@@ -178,18 +205,75 @@ try {
   const ey = rect.y + empty1.y;
   const rotBefore = (JSON.parse(await evalJs('JSON.stringify(window.__ovCamera())'))).rot;
   await mouse('mousePressed', ex, ey, { modifiers: 8 });
-  for (let i = 1; i <= 8; i++) {
-    const a = (i / 8) * 0.8;
-    await mouse('mouseMoved', ex + 60 * Math.cos(a) - 60, ey + 60 * Math.sin(a), { modifiers: 8 });
+  for (let i = 1; i <= 12; i++) {
+    const a = (i / 12) * 1.2;
+    await mouse('mouseMoved', ex + 120 * Math.cos(a) - 120, ey + 120 * Math.sin(a), { modifiers: 8 });
     await sleep(16);
   }
-  await mouse('mouseReleased', ex + 60 * Math.cos(0.8) - 60, ey + 60 * Math.sin(0.8));
+  await mouse('mouseReleased', ex + 120 * Math.cos(1.2) - 120, ey + 120 * Math.sin(1.2));
   await sleep(300);
   const rotAfter = (JSON.parse(await evalJs('JSON.stringify(window.__ovCamera())'))).rot;
   check('shift-drag rotates wheel', Math.abs(rotAfter - rotBefore) > 0.05, `rot ${rotBefore.toFixed(3)} -> ${rotAfter.toFixed(3)}`);
   // Restore rotation so the rest of the checks aim at unmoved geometry.
   await evalJs('document.querySelector(".view-reset").click()');
   await sleep(500);
+
+  // --- 2c. dragging along a ring's orbit spins that ring ------------------
+  // Find a gap on the innermost sizeable ring's orbit: a point within the
+  // annulus band but clear of every node.
+  const spinTarget = await evalJs(
+    `(() => {
+      const rings = window.__ovRings();
+      const nodes = window.__ovNodePos();
+      const rect = document.querySelector('.wheel-canvas').getBoundingClientRect();
+      const r = rings.filter((g) => g.r > 40).sort((a, b) => a.r - b.r)[0];
+      if (!r) return null;
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 36) {
+        const x = r.x + r.r * Math.cos(a);
+        const y = r.y + r.r * Math.sin(a);
+        if (x < 20 || y < 20 || x > rect.width - 20 || y > rect.height - 20) continue;
+        if (nodes.every((n) => Math.hypot(n.x - x, n.y - y) > n.r + 10)) {
+          return { key: r.key, cx: r.x, cy: r.y, r: r.r, a, x, y, spin0: r.spin };
+        }
+      }
+      return null;
+    })()`,
+  );
+  if (!spinTarget) {
+    check('ring orbit drag spins ring', false, 'no clear orbit point found');
+    check('released ring keeps spinning', false, 'skipped');
+  } else {
+    const camPre = JSON.parse(await evalJs('JSON.stringify(window.__ovCamera())'));
+    const at = (a) => ({ x: rect.x + spinTarget.cx + spinTarget.r * Math.cos(a), y: rect.y + spinTarget.cy + spinTarget.r * Math.sin(a) });
+    const sweep = 0.55;
+    const p0 = at(spinTarget.a);
+    await mouse('mousePressed', p0.x, p0.y);
+    for (let i = 1; i <= 10; i++) {
+      const p = at(spinTarget.a + (sweep * i) / 10);
+      await mouse('mouseMoved', p.x, p.y);
+      await sleep(16);
+    }
+    const pEnd = at(spinTarget.a + sweep);
+    await mouse('mouseReleased', pEnd.x, pEnd.y);
+    await sleep(250);
+    const ringsAfter = JSON.parse(await evalJs('JSON.stringify(window.__ovRings())'));
+    const spun = ringsAfter.find((g) => g.key === spinTarget.key);
+    const camPost = JSON.parse(await evalJs('JSON.stringify(window.__ovCamera())'));
+    check(
+      'ring orbit drag spins ring',
+      spun !== undefined && spun.spin - spinTarget.spin0 > 0.25 && camPost.ox === camPre.ox && camPost.oy === camPre.oy,
+      `spin ${spinTarget.spin0.toFixed(2)} -> ${spun?.spin.toFixed(2)}`,
+    );
+    // Inertia: the spin must keep growing after release, then decay.
+    const s1 = spun?.spin ?? 0;
+    await sleep(120);
+    const s2 = JSON.parse(await evalJs('JSON.stringify(window.__ovRings())')).find((g) => g.key === spinTarget.key)?.spin ?? 0;
+    check('released ring keeps spinning', s2 > s1 + 0.01, `spin ${s1.toFixed(2)} -> ${s2.toFixed(2)}`);
+    await evalJs('document.querySelector(".view-reset").click()');
+    await sleep(400);
+    const spunBack = JSON.parse(await evalJs('JSON.stringify(window.__ovRings())')).find((g) => g.key === spinTarget.key);
+    check('reset view unspins rings', spunBack !== undefined && Math.abs(spunBack.spin) < 0.001, `spin=${spunBack?.spin.toFixed(3)}`);
+  }
 
   // --- 3. wheel zoom is spatial: ring distance grows --------------------
   const dist0 = await evalJs(
@@ -326,7 +410,45 @@ try {
   await clickAt(resetRect.x, resetRect.y);
   await sleep(500);
   const rst = JSON.parse(await evalJs('JSON.stringify(window.__ovCamera())'));
-  check('reset view restores camera', rst.rot === 0 && rst.zoomIndex === 3 && rst.ox === 0 && rst.oy === 0, `camera=${JSON.stringify(rst)}`);
+  check('reset view restores camera', rst.rot === 0 && rst.zoomIndex === defaultZoom && rst.ox === 0 && rst.oy === 0, `camera=${JSON.stringify(rst)} defaultZoom=${defaultZoom}`);
+
+  // --- 10b. column splitter reweights bottom panels ------------------------
+  const widths0 = await evalJs(
+    `JSON.stringify({ c: document.querySelector('.chart').getBoundingClientRect().width, f: document.querySelector('.feed').getBoundingClientRect().width })`,
+  );
+  const colSp = await evalJs(
+    `(() => { const r = document.querySelector('.split-panel[data-panel="chart"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+  );
+  await mouse('mousePressed', colSp.x, colSp.y);
+  for (let i = 1; i <= 8; i++) {
+    await mouse('mouseMoved', colSp.x + i * 18, colSp.y);
+    await sleep(16);
+  }
+  await mouse('mouseReleased', colSp.x + 144, colSp.y);
+  await sleep(300);
+  const widths1 = await evalJs(
+    `JSON.stringify({ c: document.querySelector('.chart').getBoundingClientRect().width, f: document.querySelector('.feed').getBoundingClientRect().width })`,
+  );
+  const w0 = JSON.parse(widths0);
+  const w1 = JSON.parse(widths1);
+  check('column splitter reweights panels', w1.c > w0.c + 60 && w1.f < w0.f - 60, `chart ${Math.round(w0.c)} -> ${Math.round(w1.c)}, feed ${Math.round(w0.f)} -> ${Math.round(w1.f)}`);
+
+  // --- 10c. minimal toggle swaps bottom row for the RAM strip --------------
+  const minBtn = await evalJs(
+    `(() => { const r = document.querySelector('.min-toggle').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+  );
+  await clickAt(minBtn.x, minBtn.y);
+  await sleep(400);
+  const minOn = await evalJs(
+    `JSON.stringify({ minimal: document.querySelector('.stage').dataset.minimal, strip: document.querySelector('.ram-strip').offsetParent !== null, rows: document.querySelectorAll('.ram-strip .rs').length, panels: document.querySelector('.chart').offsetParent !== null })`,
+  );
+  await clickAt(minBtn.x, minBtn.y);
+  await sleep(400);
+  const minOff = await evalJs(`JSON.stringify({ minimal: document.querySelector('.stage').dataset.minimal, panels: document.querySelector('.chart').offsetParent !== null })`);
+  const mo = JSON.parse(minOn);
+  const mf = JSON.parse(minOff);
+  check('minimal toggle shows RAM strip', mo.minimal === '1' && mo.strip && mo.rows >= 1 && !mo.panels, `rows=${mo.rows}`);
+  check('minimal toggle restores panels', mf.minimal === '0' && mf.panels, `minimal=${mf.minimal}`);
 
   // --- 11. music strip collapses + the grip drags it ----------------------
   const stripInfo = await evalJs(

@@ -11,8 +11,8 @@ import { angleDelta, clamp, damp } from './ease';
  * only the projection does. zoomC eases toward the current detent so the map
  * glides instead of jumping; the cursor anchor stays pinned while it eases.
  */
-export const ZOOM_STEPS: readonly number[] = [0.5, 0.65, 0.8, 1, 1.3, 1.7, 2.2, 2.8];
-export const DEFAULT_ZOOM_INDEX = 3;
+export const ZOOM_STEPS: readonly number[] = [0.28, 0.4, 0.5, 0.65, 0.8, 1, 1.3, 1.7, 2.2, 2.8, 3.6, 4.7, 6];
+export const DEFAULT_ZOOM_INDEX = 5;
 
 export class Camera {
   rot = 0;

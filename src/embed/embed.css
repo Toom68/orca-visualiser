@@ -61,15 +61,13 @@
 /* ---------------------------------------------------------------- micro */
 /* Below the chrome's honest floor the embed drops every panel but the wheel:
    at business-card size the rails and readouts are noise, the constellation
-   is the instrument. */
+   is the instrument. The floating cluster keeps only brand + mode badge. */
 .stage[data-micro="1"] {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
-  grid-template-areas:
-    "top"
-    "arena";
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "arena";
   gap: 0.5rem;
-  padding: 0 0.6rem 0.6rem;
+  padding: 0.6rem;
 }
 .stage[data-micro="1"] .col-left,
 .stage[data-micro="1"] .col-right,
@@ -78,20 +76,17 @@
 .stage[data-micro="1"] .shell,
 .stage[data-micro="1"] .split,
 .stage[data-micro="1"] .music-host,
-.stage[data-micro="1"] .view-reset {
-  display: none;
-}
-.stage[data-micro="1"] .topbar {
-  min-height: 2.6rem;
-  gap: 0.6rem;
-  margin: 0 -0.6rem;
-  padding: 0.35rem 0.8rem;
-}
-.stage[data-micro="1"] .topstats,
+.stage[data-micro="1"] .ram-strip,
 .stage[data-micro="1"] .run-title,
 .stage[data-micro="1"] .health,
+.stage[data-micro="1"] .cluster-side,
+.stage[data-micro="1"] .machine-settings-button,
 .stage[data-micro="1"] .controls-host {
   display: none;
+}
+.stage[data-micro="1"] .controls-cluster {
+  top: 0.35rem;
+  gap: 0;
 }
 .stage[data-micro="1"] .brand-mark {
   width: 1.7rem;

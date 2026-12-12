@@ -1,22 +1,18 @@
 export interface StageRefs {
   stage: HTMLElement;
-  topbar: HTMLElement;
+  cluster: HTMLElement;
   controlsHost: HTMLElement;
   runTitle: HTMLElement;
   badge: HTMLElement;
   badgeText: HTMLElement;
   health: HTMLElement;
-  topRunning: HTMLElement;
-  topRam: HTMLElement;
-  topSpend: HTMLElement;
-  topSpendWrap: HTMLElement;
   arena: HTMLElement;
   wheelWrap: HTMLElement;
   canvas: HTMLCanvasElement;
   colLeft: HTMLElement;
   colRight: HTMLElement;
   wheelSub: HTMLElement;
-  stats: Record<'running' | 'open' | 'done' | 'failed' | 'mpm' | 'ram', { value: HTMLElement; sub: HTMLElement; root: HTMLElement }>;
+  stats: Record<'running' | 'open' | 'done' | 'failed' | 'mpm' | 'ram' | 'spend', { value: HTMLElement; sub: HTMLElement; root: HTMLElement }>;
   ramBar: HTMLElement;
   verdict: HTMLElement;
   verdictWord: HTMLElement;
@@ -42,53 +38,63 @@ export interface StageRefs {
   feedCount: HTMLElement;
   fps: HTMLElement;
   musicHost: HTMLElement;
+  ramStrip: HTMLElement;
   splitBottom: HTMLElement;
   splitLeft: HTMLElement;
   splitRight: HTMLElement;
+  splitChart: HTMLElement;
+  splitFeed: HTMLElement;
   viewReset: HTMLButtonElement;
+  minToggle: HTMLButtonElement;
+  fsToggle: HTMLButtonElement;
 }
 
 const FIN_PATH = 'M3 20 C 9 18, 14 10, 17.6 2.6 C 18.8 10, 22.4 16, 29 20 Z';
 
-const STAT_DEFS: { key: keyof StageRefs['stats']; label: string; tone: string }[] = [
+const STAT_DEFS: { key: keyof StageRefs['stats']; label: string; tone: string; extra?: string }[] = [
   { key: 'running', label: 'Agents running', tone: 'working' },
   { key: 'open', label: 'Open tasks', tone: 'waiting' },
   { key: 'done', label: 'Completed', tone: 'done' },
   { key: 'failed', label: 'Failed', tone: 'failed' },
   { key: 'mpm', label: 'Messages per min', tone: 'send' },
   { key: 'ram', label: 'RAM used, GB', tone: 'ram' },
+  { key: 'spend', label: 'Spend, est.', tone: 'spend', extra: ' hidden' },
 ];
 
 export function buildStage(root: HTMLElement): StageRefs {
   root.innerHTML = `
-<div class="stage" data-layout="landscape">
-  <header class="topbar">
-    <div class="brand">
-      <svg class="brand-mark" viewBox="0 0 32 24" aria-hidden="true"><path d="${FIN_PATH}" /><path class="wave" d="M1 22.4 Q 8 20, 16 22.4 T 31 22.4" /></svg>
-      <span class="brand-name">Orca Visualiser</span>
+<div class="stage" data-layout="landscape" data-minimal="0">
+  <div class="controls-cluster">
+    <div class="cluster-row">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 24" aria-hidden="true"><path d="${FIN_PATH}" /><path class="wave" d="M1 22.4 Q 8 20, 16 22.4 T 31 22.4" /></svg>
+        <span class="brand-name">Orca Visualiser</span>
+      </div>
+      <div class="mode-badge" data-kind="none" role="status"><span class="mode-dot"></span><span class="mode-text">Connecting</span></div>
+      <button class="machine-settings-button" type="button" title="Machine settings">machine</button>
+      <div class="controls-host"></div>
+      <div class="cluster-side">
+        <button type="button" class="cluster-btn view-reset" title="Reset constellation view — pan, zoom, rotation and ring spins">reset view</button>
+        <button type="button" class="cluster-btn min-toggle" title="Collapse the bottom row to a RAM strip">minimal</button>
+        <button type="button" class="cluster-btn fs-toggle" title="Toggle fullscreen (F11)">fullscreen</button>
+      </div>
     </div>
-    <div class="mode-badge" data-kind="none" role="status"><span class="mode-dot"></span><span class="mode-text">Connecting</span></div>
-    <button class="machine-settings-button" type="button" title="Machine settings">machine</button>
     <div class="health" aria-live="polite"></div>
-    <div class="run-title" aria-live="polite"></div>
-    <div class="controls-host"></div>
-    <div class="topstats">
-      <div class="ts"><span class="ts-v" data-ts="running">n/a</span><span class="ts-l">agents running</span></div>
-      <div class="ts"><span class="ts-v" data-ts="ram">n/a</span><span class="ts-l">RAM used</span></div>
-      <div class="ts ts-spend" hidden><span class="ts-v" data-ts="spend">n/a</span><span class="ts-l">spend <em>est.</em></span></div>
-    </div>
-  </header>
+  </div>
+  <div class="run-title" aria-live="polite"></div>
 
   <div class="arena-frame"></div>
-  <div class="wheel-wrap"><canvas class="wheel-canvas" role="img" aria-label="Agent constellation: the person node in the centre, agents grouped on project orbit rings"></canvas><div class="music-host"></div><button type="button" class="view-reset" title="Reset constellation view (rotation and zoom)">reset view</button></div>
+  <div class="wheel-wrap"><canvas class="wheel-canvas" role="img" aria-label="Agent constellation: the person node in the centre, agents grouped on project orbit rings"></canvas><div class="music-host"></div></div>
   <div class="split split-bottom" role="separator" aria-orientation="horizontal" aria-label="Resize bottom panels"></div>
+  <div class="split split-panel" data-panel="chart" role="separator" aria-orientation="vertical" aria-label="Resize chart and feed panels"></div>
+  <div class="split split-panel" data-panel="feed" role="separator" aria-orientation="vertical" aria-label="Resize feed and shell panels"></div>
 
   <section class="col-left" aria-label="Run counters">
     <div class="split split-rail" data-rail="left" role="separator" aria-orientation="vertical" aria-label="Resize stats rail"></div>
     <h2 class="cap">Machine wheel <span class="cap-sub" data-wheel-sub></span></h2>
     <dl class="stats">
       ${STAT_DEFS.map(
-        (s) => `<div class="stat" data-stat="${s.key}" data-tone="${s.tone}"><dt class="stat-l">${s.label}</dt><dd class="stat-v"><span class="num">n/a</span></dd><dd class="stat-sub"></dd></div>`,
+        (s) => `<div class="stat" data-stat="${s.key}" data-tone="${s.tone}"${s.extra ?? ''}><dt class="stat-l">${s.label}</dt><dd class="stat-v"><span class="num">n/a</span></dd><dd class="stat-sub"></dd></div>`,
       ).join('')}
     </dl>
     <div class="ram-bar" aria-hidden="true"><i></i></div>
@@ -142,6 +148,7 @@ export function buildStage(root: HTMLElement): StageRefs {
     <div class="feed-clip"><ol class="feed-list" aria-live="off"></ol></div>
   </section>
 
+  <div class="ram-strip" aria-label="RAM per host"></div>
   <div class="fps" hidden></div>
 </div>`;
 
@@ -159,16 +166,12 @@ export function buildStage(root: HTMLElement): StageRefs {
 
   return {
     stage: q('.stage'),
-    topbar: q('.topbar'),
+    cluster: q('.controls-cluster'),
     controlsHost: q('.controls-host'),
     runTitle: q('.run-title'),
     badge: q('.mode-badge'),
     badgeText: q('.mode-text'),
     health: q('.health'),
-    topRunning: q('[data-ts="running"]'),
-    topRam: q('[data-ts="ram"]'),
-    topSpend: q('[data-ts="spend"]'),
-    topSpendWrap: q('.ts-spend'),
     arena: q('.arena-frame'),
     wheelWrap: q('.wheel-wrap'),
     canvas: q('.wheel-canvas'),
@@ -201,9 +204,14 @@ export function buildStage(root: HTMLElement): StageRefs {
     feedCount: q('.feed-count'),
     fps: q('.fps'),
     musicHost: q('.music-host'),
+    ramStrip: q('.ram-strip'),
     splitBottom: q('.split-bottom'),
     splitLeft: q('[data-rail="left"]'),
     splitRight: q('[data-rail="right"]'),
+    splitChart: q('[data-panel="chart"]'),
+    splitFeed: q('[data-panel="feed"]'),
     viewReset: q('.view-reset'),
+    minToggle: q('.min-toggle'),
+    fsToggle: q('.fs-toggle'),
   };
 }

@@ -117,6 +117,7 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
     viewport: options.viewport,
     fontSizeHost: options.fontSizeHost,
     debugGlobals: !options.embed,
+    embed: options.embed,
     accent: options.accent,
   });
   const musicStrip = mountNowPlayingStrip(renderer.musicHost, options.musicScene);
@@ -176,6 +177,11 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
       onChange: refresh,
     }).then((outcome) => {
       if (outcome === 'parked') pushLifecycleEvent(node, 'parked by user — terminal closed');
+      else if (outcome === 'failed') {
+        const error = ledger.entry(node.id)?.lastError ?? 'unknown error';
+        console.warn(`[lifecycle] park ${label} failed: ${error}`);
+        pushLifecycleEvent(node, `park failed — ${error}`);
+      }
       refresh();
     });
   };
@@ -185,6 +191,11 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
     const node = ledger.entry(agentId)?.node;
     void resumeAgent({ ledger, lifecycle: lifecycleBridge.agentLifecycle, agentId, onChange: refresh }).then((outcome) => {
       if (outcome === 'resumed' && node) pushLifecycleEvent(node, 'resumed by user — new terminal');
+      else if (outcome === 'failed') {
+        const error = ledger.entry(agentId)?.lastError ?? 'unknown error';
+        console.warn(`[lifecycle] resume ${agentId} failed: ${error}`);
+        if (node) pushLifecycleEvent(node, `resume failed — ${error}`);
+      }
       refresh();
     });
   };
@@ -275,10 +286,14 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
       .agentLifecycle({ op: 'focus', terminal: node.terminal, environment })
       .then((res) => {
         if (res.ok) pushLifecycleEvent(node, 'focused in Orca');
-        else pushLifecycleEvent(node, `focus failed — ${res.error ?? 'unknown error'}`);
+        else {
+          console.warn(`[lifecycle] focus ${node.terminal} failed: ${res.error ?? 'unknown error'}`);
+          pushLifecycleEvent(node, `focus failed — ${res.error ?? 'unknown error'}`);
+        }
         refresh();
       })
       .catch((error) => {
+        console.warn('[lifecycle] focus invoke rejected', error);
         pushLifecycleEvent(node, `focus failed — ${error instanceof Error ? error.message : String(error)}`);
         refresh();
       });

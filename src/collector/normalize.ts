@@ -178,6 +178,29 @@ export function mapAgentState(rawState: string | null | undefined): AgentState {
   return 'unknown';
 }
 
+/**
+ * Pane-title reads for agent terminals. Orca names an agent's terminal after
+ * the chat it runs, so the pane's own banner ("Devin ready", a bare "Devin",
+ * or a spinner glyph) is state and kind noise — never a real title.
+ */
+function cleanPaneTitle(title: string | null): string | null {
+  if (!title) return null;
+  const cleaned = title.replace(/^[^\p{L}\p{N}]+/u, '').trim();
+  return cleaned || null;
+}
+
+/** `<kind> ready` (optionally dash-separated) — the agent sits at its prompt. */
+function paneTitleIsReady(title: string | null, agentIdentity: string | null): boolean {
+  if (!title || !agentIdentity) return false;
+  const kind = agentIdentity.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^${kind}\\s*(?:[—–-]\\s*)?ready$`, 'i').test(title);
+}
+
+/** A pane title that only restates the agent kind carries no information. */
+function paneTitleIsBareKind(title: string | null, agentIdentity: string | null): boolean {
+  return title !== null && agentIdentity !== null && title.toLowerCase() === agentIdentity.toLowerCase();
+}
+
 function isFailedStatus(status: string): boolean {
   return ['failed', 'error', 'cancelled', 'abandoned', 'stopped'].includes(status.toLowerCase());
 }
@@ -1140,15 +1163,25 @@ export function buildState(raw: NormalizeRaw, prev: VizState | null, nowMs: numb
         (worktreePath ? satLookup.worktreeByKey.get(normalizePathKey(worktreePath)) : undefined)
       : undefined;
     const freshOutput = terminal.lastOutputAt !== null && nowMs - terminal.lastOutputAt < TERMINAL_LIVE_MS;
+    // The chat title belongs to the pane's Orca agent; the pane's own banner
+    // is a state readout — "<kind> ready" means the agent sits at its prompt,
+    // which is idle, no matter how recently output flowed.
+    const paneAgent = terminal.paneKey ? (agentsInput.find((agent) => agent.paneKey === terminal.paneKey) ?? null) : null;
+    const paneTitle = cleanPaneTitle(terminal.title);
+    const atPrompt = paneTitleIsReady(paneTitle, terminal.agentIdentity);
     const nodeId = `t:${terminal.handle}`;
     const prevNode = prevNodeById.get(nodeId);
     nodes.push({
       id: nodeId,
       role: 'agent',
       agent: terminal.agentIdentity,
-      model: null,
-      title: terminal.title ? redact(terminal.title.replace(/^[^\p{L}\p{N}]+/u, '')) || null : null,
-      state: freshOutput ? 'working' : 'idle',
+      model: modelFromTitle(paneAgent?.title ?? null, models),
+      title: paneAgent?.title
+        ? redact(paneAgent.title)
+        : paneTitle && !atPrompt && !paneTitleIsBareKind(paneTitle, terminal.agentIdentity)
+          ? redact(paneTitle)
+          : null,
+      state: atPrompt ? 'idle' : freshOutput ? 'working' : 'idle',
       rawState: 'live',
       liveness: null,
       host:

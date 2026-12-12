@@ -11,6 +11,42 @@ export interface NowPlayingStripHandle {
 const POLL_MS = 1000;
 const PROGRESS_MS = 250;
 const INK = '#e6e4df';
+/** Drop the strip within this distance of the arena's bottom-right corner and it snaps home. */
+const DOCK_SNAP = 56;
+
+/* Transport icons as dot-matrix glyphs — the same discrete-cell grammar as
+   the text sprites: a dot field with a one-pixel gap, no vector strokes. */
+type TransportGlyph = 'previous' | 'play' | 'pause' | 'next';
+const GLYPHS: Record<TransportGlyph, string[]> = {
+  previous: ['X....X.', 'X...XX.', 'X..XXX.', 'X.XXXX.', 'X..XXX.', 'X...XX.', 'X....X.'],
+  play: ['X.....', 'XX....', 'XXX...', 'XXXX..', 'XXX...', 'XX....', 'X.....'],
+  pause: ['XX...XX', 'XX...XX', 'XX...XX', 'XX...XX', 'XX...XX', 'XX...XX', 'XX...XX'],
+  next: ['.X....X', '.XX...X', '.XXX..X', '.XXXX.X', '.XXX..X', '.XX...X', '.X....X'],
+};
+
+function dotGlyph(kind: TransportGlyph, color = INK, pixel = 2): HTMLCanvasElement {
+  const rows = GLYPHS[kind];
+  const cols = Math.max(...rows.map((r) => r.length));
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  const cssW = cols * pixel;
+  const cssH = rows.length * pixel;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(cssW * dpr));
+  canvas.height = Math.max(1, Math.round(cssH * dpr));
+  canvas.style.width = `${cssW}px`;
+  canvas.style.height = `${cssH}px`;
+  canvas.setAttribute('aria-hidden', 'true');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+  ctx.fillStyle = color;
+  const dot = Math.max(1, pixel - 1) * dpr;
+  for (let y = 0; y < rows.length; y++) {
+    for (let x = 0; x < rows[y]!.length; x++) {
+      if (rows[y]![x] === 'X') ctx.fillRect(x * pixel * dpr, y * pixel * dpr, dot, dot);
+    }
+  }
+  return canvas;
+}
 
 function fmtTime(ms: number | null): string {
   if (ms === null || !Number.isFinite(ms)) return '';
@@ -72,9 +108,9 @@ export function mountWithSource(host: HTMLElement, source: NowPlayingSource): No
     <div class="music-line music-artist"><span class="music-clip"></span></div>
   </div>
   <div class="music-transport" aria-label="Playback controls">
-    <button type="button" data-command="previous" aria-label="Previous track">back</button>
-    <button type="button" data-command="toggle" aria-label="Play or pause">pause</button>
-    <button type="button" data-command="next" aria-label="Next track">next</button>
+    <button type="button" data-command="previous" aria-label="Previous track"></button>
+    <button type="button" data-command="toggle" aria-label="Play or pause"></button>
+    <button type="button" data-command="next" aria-label="Next track"></button>
   </div>
   <div class="music-time" aria-hidden="true"></div>
   <div class="music-progress" aria-hidden="true"><i></i></div>
@@ -90,6 +126,15 @@ export function mountWithSource(host: HTMLElement, source: NowPlayingSource): No
   const time = host.querySelector<HTMLElement>('.music-time')!;
   const progress = host.querySelector<HTMLElement>('.music-progress i')!;
   const buttons = [...host.querySelectorAll<HTMLButtonElement>('.music-transport button')];
+  const [prevBtn, toggleBtn, nextBtn] = buttons;
+  prevBtn?.replaceChildren(dotGlyph('previous', INK));
+  nextBtn?.replaceChildren(dotGlyph('next', INK));
+  const setToggleGlyph = (playing: boolean): void => {
+    if (!toggleBtn) return;
+    toggleBtn.replaceChildren(dotGlyph(playing ? 'pause' : 'play', INK));
+    toggleBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+  };
+  setToggleGlyph(true);
   const artCache = new Map<string, HTMLCanvasElement>();
 
   let destroyed = false;
@@ -193,13 +238,12 @@ export function mountWithSource(host: HTMLElement, source: NowPlayingSource): No
     }
     strip.hidden = false;
     strip.dataset.state = snapshot.status;
-    const [previous, toggle, next] = buttons;
-    if (previous) previous.disabled = !snapshot.capabilities.previous;
-    if (toggle) {
-      toggle.disabled = !snapshot.capabilities.toggle;
-      toggle.textContent = snapshot.status === 'playing' ? 'pause' : 'play';
+    if (prevBtn) prevBtn.disabled = !snapshot.capabilities.previous;
+    if (toggleBtn) {
+      toggleBtn.disabled = !snapshot.capabilities.toggle;
+      setToggleGlyph(snapshot.status === 'playing');
     }
-    if (next) next.disabled = !snapshot.capabilities.next;
+    if (nextBtn) nextBtn.disabled = !snapshot.capabilities.next;
     renderText();
     void renderArt();
     updateProgress();
@@ -232,7 +276,9 @@ export function mountWithSource(host: HTMLElement, source: NowPlayingSource): No
   // The strip lives on .music-host inside the wheel arena. Position and the
   // collapsed flag persist as fractions of the arena so they survive resizes.
   const LS_MUSIC = 'ov:music';
-  interface MusicPos { fx: number; fy: number; collapsed: boolean }
+  // docked: the strip sits on the magnetic bottom-right home (pure CSS anchor);
+  // fx/fy pin it elsewhere as fractions of the arena.
+  interface MusicPos { fx: number; fy: number; docked: boolean; collapsed: boolean }
   const readPos = (): Partial<MusicPos> => {
     try {
       return JSON.parse(localStorage.getItem(LS_MUSIC) ?? '{}') as Partial<MusicPos>;
@@ -240,15 +286,31 @@ export function mountWithSource(host: HTMLElement, source: NowPlayingSource): No
       return {};
     }
   };
+  const undock = (): void => {
+    host.style.right = 'auto';
+    host.style.bottom = 'auto';
+  };
+  const redock = (): void => {
+    host.style.left = '';
+    host.style.top = '';
+    host.style.right = '';
+    host.style.bottom = '';
+  };
+  const isDocked = (): boolean => host.style.left === '' && host.style.top === '';
   const writePos = (): void => {
     try {
       const wrap = host.parentElement;
       if (!wrap) return;
+      const collapsed = strip.dataset.collapsed === '1';
+      if (isDocked()) {
+        localStorage.setItem(LS_MUSIC, JSON.stringify({ docked: true, collapsed }));
+        return;
+      }
       const b = wrap.getBoundingClientRect();
       const r = host.getBoundingClientRect();
       localStorage.setItem(
         LS_MUSIC,
-        JSON.stringify({ fx: r.left / Math.max(1, b.width), fy: r.top / Math.max(1, b.height), collapsed: strip.dataset.collapsed === '1' }),
+        JSON.stringify({ fx: r.left / Math.max(1, b.width), fy: r.top / Math.max(1, b.height), collapsed }),
       );
     } catch {
       /* storage unavailable */
@@ -259,10 +321,9 @@ export function mountWithSource(host: HTMLElement, source: NowPlayingSource): No
     const wrap = host.parentElement;
     if (!wrap) return;
     const b = wrap.getBoundingClientRect();
-    host.style.transform = 'none';
+    undock();
     host.style.left = `${Math.round(p.fx * b.width)}px`;
     host.style.top = `${Math.round(p.fy * b.height)}px`;
-    host.style.bottom = 'auto';
   };
   const setCollapsed = (v: boolean): void => {
     strip.dataset.collapsed = v ? '1' : '0';
@@ -288,8 +349,9 @@ export function mountWithSource(host: HTMLElement, source: NowPlayingSource): No
     const r = host.getBoundingClientRect();
     const ox = e.clientX - r.left;
     const oy = e.clientY - r.top;
-    host.style.transform = 'none';
-    host.style.bottom = 'auto';
+    undock();
+    host.style.left = `${Math.round(r.left - b.left)}px`;
+    host.style.top = `${Math.round(r.top - b.top)}px`;
     const move = (ev: PointerEvent): void => {
       const x = Math.min(Math.max(0, ev.clientX - b.left - ox), Math.max(0, b.width - r.width));
       const y = Math.min(Math.max(0, ev.clientY - b.top - oy), Math.max(0, b.height - r.height));
@@ -301,6 +363,10 @@ export function mountWithSource(host: HTMLElement, source: NowPlayingSource): No
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
+      // Magnetic home: near the arena's bottom-right corner the strip snaps
+      // back onto the CSS dock instead of saving an almost-docked position.
+      const rr = host.getBoundingClientRect();
+      if (rr.right > b.right - DOCK_SNAP && rr.bottom > b.bottom - DOCK_SNAP) redock();
       writePos();
     };
     // Window-level listeners: the host sits under pointer-events:none parents

@@ -15,10 +15,13 @@ class Tween {
   private active = false;
   private text = '';
 
+  private naShown = false;
+
   constructor(
     private el: HTMLElement,
     private fmt: (v: number) => string,
     private reduced: () => boolean,
+    private dot: ((na: boolean) => string) | null = null,
   ) {}
 
   set(target: number | null, now: number): void {
@@ -54,9 +57,17 @@ class Tween {
   }
 
   private write(text: string, na: boolean): void {
-    if (text !== this.text) {
+    if (text !== this.text || na !== this.naShown) {
       this.text = text;
-      this.el.textContent = text;
+      this.naShown = na;
+      if (this.dot) {
+        const sprite = dotMatrixTextSprite(text, this.dot(na), 3);
+        sprite.setAttribute('role', 'img');
+        sprite.setAttribute('aria-label', text);
+        this.el.replaceChildren(sprite);
+      } else {
+        this.el.textContent = text;
+      }
     }
     this.el.classList.toggle('na', na);
   }
@@ -85,10 +96,9 @@ export class Hud {
   private tFailed: Tween;
   private tMpm: Tween;
   private tRam: Tween;
-  private tTopRunning: Tween;
-  private tTopRam: Tween;
-  private tTopSpend: Tween;
+  private tSpend: Tween;
   private tasksKey = '';
+  private ramStripKey = '';
   private verdictKey = '';
   private healthKey = '';
   private lastState: VizState | null = null;
@@ -99,21 +109,19 @@ export class Hud {
     private refs: StageRefs,
     private reduced: () => boolean,
   ) {
-    const mk = (el: HTMLElement, fmt: (v: number) => string): Tween => {
-      const t = new Tween(el, fmt, reduced);
+    const mk = (el: HTMLElement, fmt: (v: number) => string, ink: string): Tween => {
+      const t = new Tween(el, fmt, reduced, (na) => (na ? '#808078' : ink));
       this.tweens.push(t);
       return t;
     };
     const int = (v: number): string => `${Math.round(v)}`;
-    this.tRunning = mk(refs.stats.running.value, int);
-    this.tOpen = mk(refs.stats.open.value, int);
-    this.tDone = mk(refs.stats.done.value, int);
-    this.tFailed = mk(refs.stats.failed.value, int);
-    this.tMpm = mk(refs.stats.mpm.value, int);
-    this.tRam = mk(refs.stats.ram.value, (v) => v.toFixed(1));
-    this.tTopRunning = mk(refs.topRunning, int);
-    this.tTopRam = mk(refs.topRam, (v) => `${v.toFixed(1)} GB`);
-    this.tTopSpend = mk(refs.topSpend, (v) => `$${v.toFixed(2)}`);
+    this.tRunning = mk(refs.stats.running.value, int, '#e6e4df');
+    this.tOpen = mk(refs.stats.open.value, int, '#c9a227');
+    this.tDone = mk(refs.stats.done.value, int, '#58a67e');
+    this.tFailed = mk(refs.stats.failed.value, int, '#cf5b57');
+    this.tMpm = mk(refs.stats.mpm.value, int, '#e6e4df');
+    this.tRam = mk(refs.stats.ram.value, (v) => v.toFixed(1), '#e6e4df');
+    this.tSpend = mk(refs.stats.spend.value, (v) => `$${v.toFixed(2)}`, '#e6e4df');
   }
 
   refreshDotType(): void {
@@ -143,8 +151,8 @@ export class Hud {
     r.stats.open.sub.textContent = state.tasks.length ? `${state.tasks.length} tasks in run` : '';
     this.tDone.set(stats.completedTasks, now);
     r.stats.done.sub.textContent = '';
-    this.tFailed.set(stats.failedTasks, now);
     r.stats.failed.root.dataset.zero = stats.failedTasks === 0 ? '1' : '0';
+    this.tFailed.set(stats.failedTasks, now);
     this.tMpm.set(stats.messagesPerMinute, now);
 
     const ram = stats.ram;
@@ -153,16 +161,18 @@ export class Hud {
     r.ramBar.style.transform = ram ? `scaleX(${Math.max(0, Math.min(1, ram.usedPercent / 100)).toFixed(3)})` : 'scaleX(0)';
     r.ramBar.parentElement!.dataset.na = ram ? '0' : '1';
 
-    this.tTopRunning.set(stats.agentsRunning, now);
-    this.refs.topRunning.dataset.total = `${stats.agentsTotal}`;
-    this.tTopRam.set(ram ? (ram.totalBytes - ram.freeBytes) / 1024 ** 3 : null, now);
+    // Estimated spend moved from the old top bar into the rail: a seventh stat
+    // that only exists when the Devin source reports a figure.
     if (stats.spend) {
-      r.topSpendWrap.hidden = false;
-      this.tTopSpend.set(stats.spend.usd, now);
-      r.topSpendWrap.title = stats.spend.basis;
+      r.stats.spend.root.hidden = false;
+      this.tSpend.set(stats.spend.usd, now);
+      r.stats.spend.root.title = stats.spend.basis;
+      r.stats.spend.sub.textContent = '';
     } else {
-      r.topSpendWrap.hidden = true;
+      r.stats.spend.root.hidden = true;
+      this.tSpend.set(null, now);
     }
+    this.renderRamStrip(state);
 
     const parked = state.agents.filter((a) => a.state === 'parked').length;
     const outside = Math.max(0, stats.agentsTotal - stats.agentsTotalInRun);
@@ -176,6 +186,48 @@ export class Hud {
     this.renderVerdict(state, now);
     this.renderTasks(state);
     this.renderHealth(state.sources, now);
+  }
+
+  /** Minimal-mode strip: one labeled segmented bar per host, key-rendered. */
+  private renderRamStrip(state: VizState): void {
+    const hosts = state.hosts ?? [];
+    const key = hosts
+      .map((h) => `${h.id}:${h.name}:${h.state}:${h.ram ? `${h.ram.usedPercent}:${h.ram.freeBytes}:${h.ram.totalBytes}` : 'n/a'}`)
+      .join('|');
+    if (key === this.ramStripKey) return;
+    this.ramStripKey = key;
+    const cells = 28;
+    const frag = document.createDocumentFragment();
+    for (const host of hosts.slice(0, 6)) {
+      const row = document.createElement('div');
+      row.className = 'rs';
+      row.dataset.state = host.state;
+      const name = document.createElement('span');
+      name.className = 'rs-name';
+      name.textContent = host.name;
+      const bar = document.createElement('div');
+      bar.className = 'rs-bar';
+      const pct = host.ram?.usedPercent ?? null;
+      const lit = pct === null ? 0 : Math.max(0, Math.min(cells, Math.round((pct / 100) * cells)));
+      for (let i = 0; i < cells; i++) {
+        const cell = document.createElement('i');
+        if (i < lit) cell.className = 'lit';
+        bar.append(cell);
+      }
+      const used = host.ram ? host.ram.totalBytes - host.ram.freeBytes : null;
+      const val = document.createElement('span');
+      val.className = 'rs-val';
+      val.textContent =
+        used !== null
+          ? `${formatGb(used)} / ${formatGb(host.ram!.totalBytes, 0)}`
+          : host.state === 'unreachable'
+            ? 'unreachable'
+            : 'n/a';
+      row.title = `${host.name} — ${val.textContent}`;
+      row.append(name, bar, val);
+      frag.append(row);
+    }
+    this.refs.ramStrip.replaceChildren(frag);
   }
 
   private renderVerdict(state: VizState, now: number): void {

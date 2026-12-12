@@ -156,6 +156,10 @@ interface RingView {
   sr: number;
   /** True while the ring has no live members — it fades out, then unmaps. */
   dying: boolean;
+  /** User-spun angular offset applied to every member slot, radians. */
+  spin: number;
+  /** Spin release velocity, rad/s — decays to rest on its own. */
+  spinV: number;
   /** Chip-clicked expansion: idle members render regardless of zoom. */
   expanded: boolean;
   /** 0–1: how far collapsed members have expanded (deep zoom or chip click). */
@@ -297,6 +301,9 @@ export class Wheel {
   private pX0 = 0;
   private pY0 = 0;
   private pLastT = 0;
+  /** Ring grabbed for a spin drag; its centre is the pivot, not the hub. */
+  private pRing: RingView | null = null;
+  private pRingA = 0;
 
   /** Fires on click-select (id) or click on empty space (null). */
   onSelect: ((id: string | null) => void) | null = null;
@@ -378,11 +385,21 @@ export class Wheel {
     this.pLastT = performance.now();
     this.canvas.dataset.dragging = '1';
     // Maps pan, they don't spin: a drag from empty space pans; Shift keeps the
-    // old rotate affordance; a drag that begins on a node drags nothing.
+    // old rotate affordance; a drag that begins on a node drags nothing; a
+    // drag that begins on a ring's disc spins that ring on its own pivot.
     this.pOnNode = this.hitTest(p.x, p.y) !== null;
+    this.pRing = null;
     if (!this.pOnNode) {
       if (e.shiftKey) this.camera.grabRotate(p.angle);
-      else this.camera.grabPan(p.x, p.y);
+      else {
+        this.pRing = this.ringHit(p.x, p.y);
+        if (this.pRing) {
+          this.pRingA = Math.atan2(p.y - this.pRing.sy, p.x - this.pRing.sx);
+          this.pRing.spinV = 0;
+        } else {
+          this.camera.grabPan(p.x, p.y);
+        }
+      }
     }
     try {
       this.canvas.setPointerCapture(e.pointerId);
@@ -398,6 +415,19 @@ export class Wheel {
     const now = performance.now();
     const dt = (now - this.pLastT) / 1000;
     this.pLastT = now;
+    if (this.pRing) {
+      // Spin follows the pointer about the ring's own centre. The anchor
+      // tracks every move; the offset only applies past the drag threshold,
+      // so a wobbling click can never jog the ring.
+      const a = Math.atan2(p.y - this.pRing.sy, p.x - this.pRing.sx);
+      const d = angleDelta(this.pRingA, a);
+      this.pRingA = a;
+      if (this.pMoved) {
+        this.pRing.spin += d;
+        if (!this.reduced) this.pRing.spinV = dt > 0.004 ? clamp(d / dt, -5, 5) : 0;
+      }
+      return;
+    }
     this.camera.dragTo(p.x, p.y, p.angle, dt);
   };
 
@@ -417,6 +447,7 @@ export class Wheel {
         else this.onSelect?.(null);
       }
     }
+    this.pRing = null;
     this.camera.release(!this.reduced);
   };
 
@@ -424,6 +455,8 @@ export class Wheel {
     if (e.pointerId !== this.pId) return;
     this.pDown = false;
     this.canvas.dataset.dragging = '0';
+    if (this.pRing) this.pRing.spinV = 0;
+    this.pRing = null;
     this.camera.release(false);
   };
 
@@ -457,9 +490,29 @@ export class Wheel {
     return hit ? hit.g : null;
   }
 
-  /** Return the camera to its default detent, centred, unrotated. */
+  /**
+   * Innermost live ring whose orbit band contains the point — the spin
+   * handle. Grabbing near the circumference spins the ring; empty space
+   * inside the disc still belongs to the map pan.
+   */
+  private ringHit(x: number, y: number): RingView | null {
+    let best: RingView | null = null;
+    for (const g of this.rings.values()) {
+      if (g.dying || g.vis <= 0.3) continue;
+      const d = Math.hypot(x - g.sx, y - g.sy);
+      const inner = g.sr - Math.min(30, g.sr * 0.4);
+      if (d <= g.sr + 12 && d >= inner && (!best || g.sr < best.sr)) best = g;
+    }
+    return best;
+  }
+
+  /** Return the camera to its default detent, centred, unrotated, rings unspun. */
   resetView(): void {
     this.camera.reset();
+    for (const g of this.rings.values()) {
+      g.spin = 0;
+      g.spinV = 0;
+    }
   }
 
   /** Camera readback for the CDP harness: pan offset + eased/detented zoom. */
@@ -477,7 +530,7 @@ export class Wheel {
   }
 
   /** Rings + their chips in canvas CSS px — filter and density test seam. */
-  ringInfo(): { key: string; label: string; x: number; y: number; r: number; liveCount: number; expanded: boolean; chip: { x: number; y: number; r: number; n: number } | null }[] {
+  ringInfo(): { key: string; label: string; x: number; y: number; r: number; liveCount: number; expanded: boolean; spin: number; chip: { x: number; y: number; r: number; n: number } | null }[] {
     const out: ReturnType<Wheel['ringInfo']> = [];
     for (const g of this.rings.values()) {
       out.push({
@@ -488,6 +541,7 @@ export class Wheel {
         r: g.sr,
         liveCount: g.members.filter((m) => !m.leaving).length,
         expanded: g.expanded,
+        spin: g.spin,
         chip: g.chipVis > 0.05 && g.chipN > 0 ? { x: g.chipX, y: g.chipY, r: g.chipR, n: g.chipN } : null,
       });
     }
@@ -611,6 +665,8 @@ export class Wheel {
           sy: p.y,
           sr: tr,
           dying: false,
+          spin: 0,
+          spinV: 0,
           expanded: false,
           expandLevel: 0,
           chipX: p.x,
@@ -836,7 +892,7 @@ export class Wheel {
     for (const v of g.members) {
       if (v.leaving || v.appear <= 0.05) continue;
       const key = this.hostKeyFor(v.data.hostId);
-      const angle = v.angle + this.rotC;
+      const angle = v.angle + this.rotC + g.spin;
       const last = groups[groups.length - 1];
       if (last && last.key === key) {
         last.a1 = Math.max(last.a1, angle);
@@ -1037,6 +1093,12 @@ export class Wheel {
     this.glyph = glyphScale(z);
     for (const g of this.rings.values()) {
       g.vis = g.dying ? Math.max(0, g.vis - dt * 2.4) : Math.min(1, g.vis + dt * 1.6);
+      // Released spin inertia: a pure exponential decay about the ring pivot.
+      if (g.spinV !== 0 && g !== this.pRing) {
+        g.spin += g.spinV * dt;
+        g.spinV *= Math.exp(-3.4 * dt);
+        if (Math.abs(g.spinV) < 0.01) g.spinV = 0;
+      }
       if (this.reduced) {
         g.x = g.tx;
         g.y = g.ty;
@@ -1058,7 +1120,7 @@ export class Wheel {
       for (const v of g.members) {
         if (isCollapsible(v.data) && !v.leaving) {
           chipN++;
-          const a = v.angle + this.rotC;
+          const a = v.angle + this.rotC + g.spin;
           chipMx += Math.cos(a);
           chipMy += Math.sin(a);
         }
@@ -1166,7 +1228,7 @@ export class Wheel {
     const g = this.rings.get(v.ringKey);
     const rcx = g?.x ?? this.cx;
     const rcy = g?.y ?? this.cy;
-    const a = v.angle + this.rotC;
+    const a = v.angle + this.rotC + (g?.spin ?? 0);
     v.wx = rcx + Math.cos(a) * v.radius;
     v.wy = rcy + Math.sin(a) * v.radius;
     const z = this.camera.zoomC;
@@ -1226,7 +1288,7 @@ export class Wheel {
       const memberAngles = b.data.agentIds
         .map((id) => this.workers.get(id) ?? this.satellites.get(id))
         .filter((v): v is NodeView => !!v && !v.leaving)
-        .map((v) => v.angle + this.rotC);
+        .map((v) => v.angle + this.rotC + (this.rings.get(v.ringKey)?.spin ?? 0));
       if (memberAngles.length > 0) {
         const mx = memberAngles.reduce((s, t) => s + Math.cos(t), 0);
         const my = memberAngles.reduce((s, t) => s + Math.sin(t), 0);

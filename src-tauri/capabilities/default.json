@@ -19,6 +19,7 @@
     "allow-save-machine-settings",
     "allow-write-vizstate-snapshot",
     "allow-now-playing-snapshot",
-    "allow-now-playing-control"
+    "allow-now-playing-control",
+    "allow-agent-lifecycle"
   ]
 }

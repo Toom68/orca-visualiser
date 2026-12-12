@@ -34,6 +34,8 @@ export interface RendererOptions {
   fontSizeHost?: HTMLElement;
   /** Registers window.__ovFps — dev/test seam, off in the embed build. */
   debugGlobals?: boolean;
+  /** Embed build: hides the side chrome (view reset, minimal, fullscreen). */
+  embed?: boolean;
   /** Trial accent hue for packet streams; absent keeps pulses paper white. */
   accent?: string;
 }
@@ -122,6 +124,7 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
   let lastSecond = 0;
 
   refs.stage.dataset.reduced = reduced() ? '1' : '0';
+  refs.stage.dataset.embed = options.embed ? '1' : '0';
   if (options.fps) refs.fps.hidden = false;
 
   /* ------------------------------------------------------------ fps meter */
@@ -244,17 +247,27 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
   // Sizes persist across sessions; everything is stored in px so it survives
   // the stage's font scaling.
   const LS = 'ov:layout';
-  const readLayout = (): { bottom?: number; railL?: number; railR?: number } => {
+  const readLayout = (): { bottom?: number; railL?: number; railR?: number; panelW?: number[]; minimal?: boolean } => {
     try {
-      return JSON.parse(localStorage.getItem(LS) ?? '{}') as { bottom?: number; railL?: number; railR?: number };
+      return JSON.parse(localStorage.getItem(LS) ?? '{}') as { bottom?: number; railL?: number; railR?: number; panelW?: number[]; minimal?: boolean };
     } catch {
       return {};
     }
+  };
+  // Bottom-panel columns: fr weights sized from real px so the proportions the
+  // user dragged are what persist, regardless of rem scaling.
+  const applyPanelW = (w: number[]): void => {
+    const [c, f, s] = w;
+    if (!c || !f || !s) return;
+    refs.stage.style.setProperty('--w-chart', `${c}fr`);
+    refs.stage.style.setProperty('--w-feed', `${f}fr`);
+    refs.stage.style.setProperty('--w-shell', `${s}fr`);
   };
   const saved = readLayout();
   if (saved.bottom) refs.stage.style.setProperty('--bottom-h', `${saved.bottom}px`);
   if (saved.railL) refs.stage.style.setProperty('--rail-l', `${saved.railL}px`);
   if (saved.railR) refs.stage.style.setProperty('--rail-r', `${saved.railR}px`);
+  if (Array.isArray(saved.panelW)) applyPanelW(saved.panelW);
   const persistLayout = (): void => {
     try {
       localStorage.setItem(
@@ -264,6 +277,15 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
           bottom: refs.chartPanel.getBoundingClientRect().height || undefined,
           railL: refs.colLeft.offsetWidth || undefined,
           railR: refs.colRight.offsetWidth || undefined,
+          panelW:
+            refs.stage.dataset.minimal === '1' || refs.chartPanel.offsetParent === null
+              ? readLayout().panelW
+              : [
+                  refs.chartPanel.getBoundingClientRect().width,
+                  refs.feedPanel.getBoundingClientRect().width,
+                  refs.shellPanel.getBoundingClientRect().width,
+                ],
+          minimal: refs.stage.dataset.minimal === '1' ? true : undefined,
         }),
       );
     } catch {
@@ -315,6 +337,89 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
       apply();
     },
   );
+  // The bottom row splits between chart | feed | shell. The dragged pair keeps
+  // the third untouched: all three columns are reweighted in px units at drag
+  // start so the untouched one keeps its real size, then the boundary move
+  // redistributes only the pair.
+  const dragPanelPair = (splitEl: HTMLElement, left: HTMLElement, right: HTMLElement, third: HTMLElement, varL: string, varR: string, varT: string): void => {
+    splitEl.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      splitEl.setPointerCapture(e.pointerId);
+      splitEl.dataset.active = '1';
+      const x0 = e.clientX;
+      const wL0 = left.getBoundingClientRect().width;
+      const wR0 = right.getBoundingClientRect().width;
+      const wT0 = third.getBoundingClientRect().width;
+      refs.stage.style.setProperty(varT, `${wT0}fr`);
+      const move = (ev: PointerEvent): void => {
+        const dx = ev.clientX - x0;
+        const wL = clamp(wL0 + dx, 160, wL0 + wR0 - 160);
+        const wR = wL0 + wR0 - wL;
+        refs.stage.style.setProperty(varL, `${wL}fr`);
+        refs.stage.style.setProperty(varR, `${wR}fr`);
+      };
+      const up = (): void => {
+        splitEl.dataset.active = '0';
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        persistLayout();
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+    });
+  };
+  dragPanelPair(refs.splitChart, refs.chartPanel, refs.feedPanel, refs.shellPanel, '--w-chart', '--w-feed', '--w-shell');
+  dragPanelPair(refs.splitFeed, refs.feedPanel, refs.shellPanel, refs.chartPanel, '--w-feed', '--w-shell', '--w-chart');
+
+  // Minimal bottom row: one toggle, persisted with the rest of the layout.
+  // An inline --bottom-h would beat the strip's CSS height, so the user's
+  // height lives only in storage while the strip is up.
+  const setMinimal = (v: boolean): void => {
+    refs.stage.dataset.minimal = v ? '1' : '0';
+    refs.minToggle.dataset.on = v ? '1' : '0';
+    if (v) {
+      refs.stage.style.removeProperty('--bottom-h');
+    } else {
+      const bottom = readLayout().bottom;
+      if (bottom) refs.stage.style.setProperty('--bottom-h', `${bottom}px`);
+    }
+    persistLayout();
+  };
+  refs.minToggle.addEventListener('click', () => setMinimal(refs.stage.dataset.minimal !== '1'));
+  if (saved.minimal) setMinimal(true);
+
+  // Fullscreen: the cluster button and F11 both route here. In the Tauri shell
+  // the native window API owns the chrome; in a browser we use the DOM API.
+  const toggleFullscreen = (): void => {
+    if (options.embed) return;
+    const w = window as unknown as { __TAURI_INTERNALS__?: unknown };
+    if (w.__TAURI_INTERNALS__) {
+      void import('@tauri-apps/api/window')
+        .then(async ({ getCurrentWindow }) => {
+          const win = getCurrentWindow();
+          await win.setFullscreen(!(await win.isFullscreen()));
+        })
+        .catch(() => undefined);
+      return;
+    }
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    else void document.documentElement.requestFullscreen().catch(() => undefined);
+  };
+  const onFullscreenChange = (): void => {
+    refs.fsToggle.dataset.on = document.fullscreenElement ? '1' : '0';
+  };
+  const onKeyDown = (e: KeyboardEvent): void => {
+    if (e.key === 'F11' && !options.embed) {
+      e.preventDefault();
+      toggleFullscreen();
+    }
+  };
+  refs.fsToggle.addEventListener('click', toggleFullscreen);
+  document.addEventListener('fullscreenchange', onFullscreenChange);
+  window.addEventListener('keydown', onKeyDown);
   refs.viewReset.addEventListener('click', () => api.resetView());
   const onReduced = (): void => {
     wheel.setReducedMotion(reduced());
@@ -455,6 +560,8 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
       cancelAnimationFrame(raf);
       ro.disconnect();
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
       reducedQuery.removeEventListener('change', onReduced);
       void latest;
     },
