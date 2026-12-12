@@ -181,7 +181,7 @@ pub fn lifecycle_argv(req: &LifecycleRequest) -> Result<Vec<String>, String> {
 }
 
 pub fn agent_lifecycle_sync(req: LifecycleRequest) -> LifecycleResult {
-    let argv = match lifecycle_argv(&req) {
+    let mut argv = match lifecycle_argv(&req) {
         Ok(argv) => argv,
         Err(error) => {
             return LifecycleResult {
@@ -190,6 +190,11 @@ pub fn agent_lifecycle_sync(req: LifecycleRequest) -> LifecycleResult {
             }
         }
     };
+    // lifecycle_argv follows the source.rs convention of including the
+    // executable name at index 0, but run_executable resolves the binary
+    // itself — the name must be stripped or orca receives "orca" as its
+    // first argument and rejects the line as an unknown command.
+    argv.remove(0);
     match run_executable(Executable::Orca, &argv) {
         Err(error) => LifecycleResult {
             ok: false,
