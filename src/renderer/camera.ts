@@ -32,6 +32,10 @@ export class Camera {
   /** Cursor position the current zoom eases around, canvas CSS px. */
   private focusX = 0;
   private focusY = 0;
+  /** Flight target offset (screen-space `ox`,`oy`) while the director glides. */
+  private flyX = 0;
+  private flyY = 0;
+  private flying = false;
 
   get zoom(): number {
     return ZOOM_STEPS[this.zoomIndex] ?? 1;
@@ -43,6 +47,7 @@ export class Camera {
     this.lastX = x;
     this.lastY = y;
     this.rotVelocity = 0;
+    this.flying = false;
   }
 
   /** Begin a rotate drag (modifier-held). `angle` is pointer angle about the hub, radians. */
@@ -50,6 +55,7 @@ export class Camera {
     this.mode = 'rotate';
     this.lastAngle = angle;
     this.rotVelocity = 0;
+    this.flying = false;
   }
 
   /** Move the grabbed pointer; `angle` is pointer angle about the hub, `dt` seconds since the previous sample. */
@@ -83,6 +89,7 @@ export class Camera {
   zoomBy(units: number, fx = 0, fy = 0): number {
     this.focusX = fx;
     this.focusY = fy;
+    this.flying = false;
     this.wheelAcc += units;
     const steps = Math.trunc(this.wheelAcc);
     if (steps === 0) return 0;
@@ -98,6 +105,22 @@ export class Camera {
    * around the last wheel focus, then applies rotate-release inertia as a pure
    * exponential decay.
    */
+  /**
+   * Glide the map so the given offset becomes the camera offset — the
+   * attention director's flight path. Called per frame while a flight is
+   * live; any user navigation input cancels it.
+   */
+  flyTo(ox: number, oy: number): void {
+    this.flyX = ox;
+    this.flyY = oy;
+    this.flying = true;
+  }
+
+  /** End a director flight without snapping. */
+  stopFly(): void {
+    this.flying = false;
+  }
+
   update(dt: number, reduced: boolean): void {
     const z0 = this.zoomC;
     const z1 = this.zoom;
@@ -107,6 +130,11 @@ export class Camera {
       const k = this.zoomC / z0;
       this.ox = this.focusX - (this.focusX - this.ox) * k;
       this.oy = this.focusY - (this.focusY - this.oy) * k;
+    }
+    if (this.flying) {
+      this.ox = reduced ? this.flyX : damp(this.ox, this.flyX, 5.2, dt);
+      this.oy = reduced ? this.flyY : damp(this.oy, this.flyY, 5.2, dt);
+      if (Math.abs(this.ox - this.flyX) < 0.4 && Math.abs(this.oy - this.flyY) < 0.4) this.flying = false;
     }
     if (this.mode !== null || reduced || Math.abs(this.rotVelocity) < 0.002) {
       if (this.mode === null || reduced) this.rotVelocity = 0;
@@ -127,6 +155,7 @@ export class Camera {
     this.focusY = 0;
     this.wheelAcc = 0;
     this.mode = null;
+    this.flying = false;
   }
 }
 

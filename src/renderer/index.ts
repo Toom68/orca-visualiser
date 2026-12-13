@@ -1,4 +1,5 @@
 import type { DataMode, ShellUpdate, VizEvent, VizState } from '../shared/contract';
+import { AttentionTracker, summarizeAttention, type AttentionEntry } from '../attention/model';
 import type { LifecycleAction, LifecycleView } from '../lifecycle';
 import { RamChart } from './chart';
 import { buildStage, type StageRefs } from './dom';
@@ -36,6 +37,12 @@ export interface RendererOptions {
   debugGlobals?: boolean;
   /** Trial accent hue for packet streams; absent keeps pulses paper white. */
   accent?: string;
+  /**
+   * The "needs you" counter and director itinerary are desktop-only: the
+   * embed showcases attention visuals but has no N-key director, so its
+   * counter stays absent. Defaults on.
+   */
+  attentionUi?: boolean;
 }
 
 export interface Renderer {
@@ -63,6 +70,10 @@ export interface Renderer {
   ringInfo(): ReturnType<Wheel['ringInfo']>;
   /** Camera pan offset + eased/detented zoom (debug/test seam). */
   cameraState(): { rot: number; zoomIndex: number; zoomC: number; ox: number; oy: number };
+  /** Attention itinerary in priority order — the N-key director's list. */
+  attentionEntries(): AttentionEntry[];
+  /** Glide the camera to centre a node; false when filtered out or gone. */
+  focusAgent(id: string): boolean;
   /** Apply the project-filter curation; returns the hidden-member count. */
   setProjectFilter(hidden: ReadonlySet<string>): number;
   /** Reset wheel camera: pan, zoom and rotation back to defaults. */
@@ -106,6 +117,12 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
 
   const sprites = new SpriteCache();
   const wheel = new Wheel(refs.canvas, sprites, { reducedMotion: reduced(), accent: options.accent });
+  const attention = new AttentionTracker();
+  const attentionUi = options.attentionUi !== false;
+  const pushAttention = (): void => {
+    wheel.setAttention(attention.signals);
+    hud.setAttention(attentionUi ? summarizeAttention(attention.signals.values()) : null);
+  };
   if (import.meta.env.DEV) (window as unknown as { __ovWheel: Wheel }).__ovWheel = wheel;
   const chart = new RamChart(refs.chartCanvas, reduced);
   const hud = new Hud(refs, reduced);
@@ -407,6 +424,12 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
     cameraState() {
       return wheel.cameraState();
     },
+    attentionEntries() {
+      return attention.ordered();
+    },
+    focusAgent(id) {
+      return wheel.focusNode(id);
+    },
     setProjectFilter(hidden) {
       return wheel.setProjectFilter(hidden);
     },
@@ -422,6 +445,8 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
       const now = performance.now();
       hud.setMode(state.mode);
       hud.setState(state, now);
+      attention.update(state, now);
+      pushAttention();
       wheel.setState(state);
       chart.setState(state);
       feed.setState(state);
@@ -442,6 +467,8 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
     },
     reset() {
       latest = null;
+      attention.reset();
+      pushAttention();
       wheel.reset();
       chart.reset();
       feed.reset();
@@ -464,6 +491,12 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
     selected = id;
     wheel.setSelected(id);
     ramList.setSelected(id);
+    // Selecting acknowledges: failed/mail/finished clear for that node; a
+    // stall is truth and stays until the stall itself clears.
+    if (id !== null) {
+      attention.acknowledge(id);
+      pushAttention();
+    }
     const node =
       id === null || !latest ? null : (latest.agents.find((a) => a.id === id) ?? (latest.coordinator?.id === id ? latest.coordinator : null));
     if (id === null) shell.hide();
