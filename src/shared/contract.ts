@@ -483,6 +483,10 @@ export interface CollectorCapabilities {
 export interface MachineSettings {
   orcaBinary?: string | null;
   devinDataDir?: string | null;
+  /** Voice master switch; absent means on. */
+  voiceEnabled?: boolean | null;
+  /** Voice volume 0–1; absent means 0.8. */
+  voiceVolume?: number | null;
 }
 
 export interface MachineStatus {
@@ -531,4 +535,10 @@ export interface Bridge {
   writeVizStateSnapshot?(state: VizState): Promise<void>;
   nowPlaying?(): Promise<NowPlayingSnapshot | null>;
   controlNowPlaying?(command: NowPlayingTransportCommand): Promise<boolean>;
+  /**
+   * Speech fallback where the webview has no voices: spawns a platform TTS
+   * one-shot (PowerShell System.Speech / `say`). Resolves false when the
+   * platform has no speech backend — the caller then marks voice unavailable.
+   */
+  voiceSpeak?(text: string, volume: number): Promise<boolean>;
 }

@@ -22,6 +22,11 @@ export interface ControlsProps {
   onProjectToggle(key: string, hide: boolean): void;
   onProjectsReset(): void;
   onRecord(size: RecordChoice | null): void;
+  /** Voice props are declared for parity with controls/index.tsx; the embed
+   * edition never mounts controls and voice is permanently off there. */
+  voice?: { enabled: boolean; volume: number; available: boolean };
+  onVoiceToggle?(): void;
+  onVoiceVolume?(volume: number): void;
   hidden?: boolean;
 }
 

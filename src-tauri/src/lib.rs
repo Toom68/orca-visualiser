@@ -9,7 +9,8 @@ use bridge::{
     devin_dialogue_since as bridge_devin_dialogue_since, devin_sessions as bridge_devin_sessions, devin_usage_since as bridge_devin_usage_since,
     devin_usage_totals as bridge_devin_usage_totals, machine_status_sync,
     read_source_sync, save_machine_settings as bridge_save_machine_settings,
-    validate_machine_settings_input, DevinDialogueRow, DevinSessionRow, DevinUsageRow, DevinUsageTotal,
+    validate_machine_settings_input, voice_speak_sync,
+    DevinDialogueRow, DevinSessionRow, DevinUsageRow, DevinUsageTotal,
     MachineSettings, MachineStatus, SourceRequest, SourceResult,
 };
 use vizstate::{write_vizstate_snapshot_sync, VizStateSnapshotMeta};
@@ -115,6 +116,16 @@ async fn write_vizstate_snapshot(
 
 
 #[tauri::command]
+async fn voice_speak(text: String, volume: f32) -> LifecycleResult {
+    tauri::async_runtime::spawn_blocking(move || voice_speak_sync(text, volume))
+        .await
+        .unwrap_or_else(|error| LifecycleResult {
+            ok: false,
+            error: Some(format!("voice task failed: {error}")),
+        })
+}
+
+#[tauri::command]
 async fn now_playing_snapshot() -> Result<Option<now_playing::NowPlayingSnapshot>, String> {
     tauri::async_runtime::spawn_blocking(now_playing::snapshot)
         .await
@@ -152,6 +163,7 @@ pub fn run() {
             save_machine_settings,
             agent_lifecycle,
             write_vizstate_snapshot,
+            voice_speak,
             now_playing_snapshot,
             now_playing_control,
         ])

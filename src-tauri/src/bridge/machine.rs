@@ -652,7 +652,7 @@ mod tests {
         let result = validate_machine_settings_input_with(
             &MachineSettings {
                 orca_binary: Some(path.to_string_lossy().into_owned()),
-                devin_data_dir: None,
+                ..Default::default()
             },
             |_program, _args| Err("permission denied".to_string()),
         );
@@ -674,7 +674,7 @@ mod tests {
         let result = validate_machine_settings_input_with(
             &MachineSettings {
                 orca_binary: Some(path.to_string_lossy().into_owned()),
-                devin_data_dir: None,
+                ..Default::default()
             },
             move |program, args| {
                 assert_eq!(program, expected.as_path());

@@ -66,5 +66,13 @@ export function createTauriBridge(): Bridge {
         return false;
       }
     },
+    async voiceSpeak(text: string, volume: number): Promise<boolean> {
+      try {
+        const res = await invoke<LifecycleResult>('voice_speak', { text, volume });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    },
   };
 }

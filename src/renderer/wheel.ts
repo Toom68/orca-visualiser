@@ -56,6 +56,8 @@ interface NodeView {
   mix: number;
   flash: number;
   stall: number;
+  /** performance.now() timestamp of the voice announcement pulse; 0 = none. */
+  voiceAt: number;
   density: number;
   phase: number;
   x: number;
@@ -356,6 +358,16 @@ export class Wheel {
 
   setSelected(id: string | null): void {
     this.selectedId = id;
+  }
+
+  /**
+   * A single expanding dotted ring on a node — the spatial half of a voice
+   * announcement, so the thing spoken about is also the thing seen. One
+   * shot (~620ms), monochrome, skipped under reduced motion.
+   */
+  announceNode(id: string, now: number): void {
+    const v = this.workers.get(id) ?? this.satellites.get(id);
+    if (v && !v.filteredOut) v.voiceAt = now;
   }
 
   get selected(): string | null {
@@ -784,6 +796,7 @@ export class Wheel {
           mix: 1,
           flash: 0,
           stall: 0,
+          voiceAt: 0,
           density: densityForState(data.state),
           phase: Math.random() * TAU,
           x: this.cx,
@@ -1542,6 +1555,17 @@ export class Wheel {
         this.drawStateMark(ctx, x, y, r, v.to, v.mix * v.vis * dim * hdim);
         if (v.mix < 1) this.drawStateMark(ctx, x, y, r, v.from, (1 - v.mix) * v.vis * dim * hdim);
         if (v.id === this.selectedId) this.strokeSelection(ctx, x, y, r, v.vis);
+        if (v.voiceAt > 0) {
+          const t = (this.time - v.voiceAt) / 620;
+          if (t >= 1 || this.reduced) v.voiceAt = 0;
+          else if (t >= 0) {
+            const ring = new DotBatch(this.bs);
+            ring.arc(x, y, drawR + 3.5 + t * 16, 0, TAU, { spacing: 4.4, size: 1.3, closed: true });
+            ctx.fillStyle = PAPER_HEX;
+            ctx.globalAlpha = (1 - t) * 0.42 * v.vis * dim * hdim;
+            ring.fill(ctx);
+          }
+        }
       }
 
       // The pooled idle presence: one small stippled dot on the orbit at the

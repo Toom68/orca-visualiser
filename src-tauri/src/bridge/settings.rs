@@ -7,13 +7,17 @@ use std::sync::{Mutex, OnceLock};
 const SETTINGS_FILE_NAME: &str = "machine-settings.json";
 const APP_CONFIG_DIR_NAME: &str = "com.toom68.orcavisualiser";
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct MachineSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub orca_binary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub devin_data_dir: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_volume: Option<f32>,
 }
 
 pub fn normalize_settings(settings: &MachineSettings) -> MachineSettings {
@@ -24,9 +28,16 @@ pub fn normalize_settings(settings: &MachineSettings) -> MachineSettings {
             .filter(|value| !value.is_empty())
             .map(str::to_string)
     };
+    let volume = |value: &Option<f32>| {
+        value
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(0.0, 1.0))
+    };
     MachineSettings {
         orca_binary: clean(&settings.orca_binary),
         devin_data_dir: clean(&settings.devin_data_dir),
+        voice_enabled: settings.voice_enabled,
+        voice_volume: volume(&settings.voice_volume),
     }
 }
 
@@ -173,6 +184,7 @@ mod tests {
         let settings = normalize_settings(&MachineSettings {
             orca_binary: Some("  ".to_string()),
             devin_data_dir: Some("".to_string()),
+            ..Default::default()
         });
         assert_eq!(settings, MachineSettings::default());
     }
@@ -193,11 +205,15 @@ mod tests {
             } else {
                 "/var/devin".to_string()
             }),
+            voice_enabled: Some(false),
+            voice_volume: Some(0.55),
         };
         store.save(&settings).expect("save settings");
         assert_eq!(store.load().expect("load settings"), settings);
         let written = std::fs::read_to_string(path).expect("written settings");
         assert!(written.contains("orcaBinary"));
         assert!(written.contains("devinDataDir"));
+        assert!(written.contains("voiceEnabled"));
+        assert!(written.contains("voiceVolume"));
     }
 }

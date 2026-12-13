@@ -537,6 +537,15 @@ throw new Error(`no debug target — chrome may have failed to start (exit=${chr
     topId === undefined || (attnList[0].kind === 'stalled' ? topStill !== undefined : topStill === undefined),
     `kind=${attnList[0]?.kind} still=${JSON.stringify(topStill ?? null)}`,
   );
+  // --- 13. voice toggle exists and flips state -------------------------
+  const voiceBefore = await evalJs(
+    `(() => { const b = document.querySelector('[data-voice-toggle]'); if (!b) return null; b.click(); return b.getAttribute('data-voice-on'); })()`,
+  );
+  await sleep(300);
+  const voiceAfter = await evalJs(`document.querySelector('[data-voice-toggle]')?.getAttribute('data-voice-on') ?? null`);
+  check('voice toggle flips state', voiceBefore === '1' && voiceAfter === '0', `on=${voiceBefore} -> ${voiceAfter}`);
+  await evalJs(`document.querySelector('[data-voice-toggle]')?.click()`);
+
 
   const fps = await evalJs('JSON.stringify(window.__ovFps ? window.__ovFps.stats() : null)');
   console.log('fps:', fps ?? 'n/a');

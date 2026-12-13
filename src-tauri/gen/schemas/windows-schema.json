@@ -255,6 +255,12 @@
           "markdownDescription": "Enables the save_machine_settings command without any pre-configured scope."
         },
         {
+          "description": "Enables the voice_speak command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-voice-speak",
+          "markdownDescription": "Enables the voice_speak command without any pre-configured scope."
+        },
+        {
           "description": "Enables the write_vizstate_snapshot command without any pre-configured scope.",
           "type": "string",
           "const": "allow-write-vizstate-snapshot",
@@ -337,6 +343,12 @@
           "type": "string",
           "const": "deny-save-machine-settings",
           "markdownDescription": "Denies the save_machine_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the voice_speak command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-voice-speak",
+          "markdownDescription": "Denies the voice_speak command without any pre-configured scope."
         },
         {
           "description": "Denies the write_vizstate_snapshot command without any pre-configured scope.",

@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useSyncExternalStore } from 'react';
+import { StrictMode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuItemIndicator, MenuTrigger } from '@ui-sdk/react/menu';
 import { GlassButtonGroup, GlassButtonGroupItem } from '@/components/liquid-glass/glass-button-group';
@@ -29,6 +29,10 @@ export interface ControlsProps {
   /** Restore every hidden project. */
   onProjectsReset(): void;
   onRecord(size: RecordChoice | null): void;
+  /** Voice switch state for the speaker glyph; undefined = no voice (embed). */
+  voice?: { enabled: boolean; volume: number; available: boolean };
+  onVoiceToggle?(): void;
+  onVoiceVolume?(volume: number): void;
   /** Record mode hides every control and toast. */
   hidden?: boolean;
 }
@@ -54,6 +58,102 @@ function PortraitIcon() {
     <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <rect x="6.5" y="3" width="11" height="18" rx="2.5" />
     </svg>
+  );
+}
+
+/** The speaker glyph is built from dots — the instrument's construction material. */
+function SpeakerGlyph({ off }: { off: boolean }) {
+  const dots: [number, number][] = [];
+  for (let y = 5; y <= 9; y++) dots.push([1, y], [2, y]);
+  for (let x = 3; x <= 4; x++) for (let y = 4; y <= 10; y++) dots.push([x, y]);
+  for (let x = 5; x <= 6; x++) for (let y = 3; y <= 11; y++) dots.push([x, y]);
+  if (off) {
+    // A dot-matrix X where the sound waves would be.
+    dots.push([9, 4], [10, 5], [11, 6], [9, 6], [10, 7], [11, 8]);
+  } else {
+    for (const radius of [2.6, 4.2]) {
+      for (const deg of [-50, -25, 0, 25, 50]) {
+        const a = (deg * Math.PI) / 180;
+        dots.push([Math.round(6 + Math.cos(a) * radius), Math.round(7 + Math.sin(a) * radius)]);
+      }
+    }
+  }
+  const seen = new Set<string>();
+  return (
+    <svg aria-hidden viewBox="0 0 13 14" className="size-4" fill="currentColor">
+      {dots
+        .filter(([x, y]) => {
+          const key = `${x},${y}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        })
+        .map(([x, y]) => (
+          <circle key={`${x},${y}`} cx={x + 0.5} cy={y + 0.5} r={0.62} />
+        ))}
+    </svg>
+  );
+}
+
+/**
+ * The voice switch. Click toggles speech; right-click opens the smallest
+ * possible volume popover. Dimmed when no speech backend exists.
+ */
+function VoiceControl(props: { voice: NonNullable<ControlsProps['voice']>; onToggle?: () => void; onVolume?: (volume: number) => void }) {
+  const { voice, onToggle, onVolume } = props;
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent): void => {
+      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const key = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', key);
+    };
+  }, [open]);
+
+  return (
+    <span className="relative inline-flex" ref={wrapRef}>
+      <GlassButtonGroup aria-label="Voice announcements" size="lg" className="border border-white/10 bg-[#17181a]/85 text-[#e6e4df] shadow-none">
+        <GlassButtonGroupItem
+          aria-label={voice.enabled ? 'Mute voice announcements' : 'Unmute voice announcements'}
+          aria-pressed={voice.enabled}
+          data-voice-toggle=""
+          data-voice-on={voice.enabled ? '1' : '0'}
+          onClick={() => onToggle?.()}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            setOpen((v) => !v);
+          }}
+          title={voice.available ? 'Voice announcements — right-click for volume' : 'Voice announcements (no speech backend on this machine)'}
+          className={voice.enabled ? (voice.available ? '' : 'opacity-60') : 'opacity-45'}
+        >
+          <SpeakerGlyph off={!voice.enabled} />
+        </GlassButtonGroupItem>
+      </GlassButtonGroup>
+      {open && (
+        <div className="absolute top-full right-0 z-50 mt-2 flex h-9 w-32 items-center rounded-full border border-white/10 bg-[#17181a]/95 px-3">
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.05}
+            value={voice.volume}
+            aria-label="Voice volume"
+            onChange={(event) => onVolume?.(Number(event.target.value))}
+            className="voice-volume h-1 w-full cursor-pointer accent-[#e6e4df]"
+          />
+        </div>
+      )}
+    </span>
   );
 }
 
@@ -141,7 +241,7 @@ function ProjectFilter(props: { projects: ProjectOption[]; hidden: ReadonlySet<s
 }
 
 function Controls(props: ControlsProps) {
-  const { mode, projects, hiddenProjects, hiddenCount, onModeChange, onProjectToggle, onProjectsReset, onRecord, hidden } = props;
+  const { mode, projects, hiddenProjects, hiddenCount, onModeChange, onProjectToggle, onProjectsReset, onRecord, voice, onVoiceToggle, onVoiceVolume, hidden } = props;
   const compact = useSyncExternalStore(watchCompact, () => window.matchMedia(COMPACT).matches, () => false);
 
   useEffect(() => {
@@ -176,6 +276,7 @@ function Controls(props: ControlsProps) {
           {!compact && <span className="tabular-nums">1080×1920</span>}
         </GlassButtonGroupItem>
       </GlassButtonGroup>
+      {voice && <VoiceControl voice={voice} onToggle={onVoiceToggle} onVolume={onVoiceVolume} />}
       <GlassToaster gather={false} side="top" align="center" offset={72} aria-label="Notifications" />
     </div>
   );
