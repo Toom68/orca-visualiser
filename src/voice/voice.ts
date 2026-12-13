@@ -251,7 +251,35 @@ export function createVoice(deps: VoiceDeps): Voice {
       .catch(() => {});
   };
 
+  let detecting: Promise<VoiceEngine> | null = null;
+  /** Resolve a backend once, lazily — a muted-at-boot voice still finds one
+   * the first time the user switches it on. */
+  const ensureEngine = (): Promise<VoiceEngine> => {
+    if (deps.engine) {
+      engine = deps.engine;
+      emit();
+      return Promise.resolve(engine);
+    }
+    detecting ??= detectVoiceEngine(deps.bridge)
+      .then((found) => {
+        if (!destroyed) {
+          engine = found;
+          emit();
+          pump();
+        }
+        return found;
+      })
+      .catch(() => noopEngine);
+    return detecting;
+  };
+
   const init = async (): Promise<void> => {
+    if (deps.embed) {
+      enabled = false;
+      ready = true;
+      emit();
+      return;
+    }
     if (deps.settings) {
       enabled = deps.settings.enabled;
       volume = deps.settings.volume;
@@ -266,11 +294,10 @@ export function createVoice(deps: VoiceDeps): Voice {
         if (typeof settings.voiceVolume === 'number' && Number.isFinite(settings.voiceVolume)) volume = Math.min(1, Math.max(0, settings.voiceVolume));
       }
     }
-    if (deps.embed) enabled = false;
-    engine = deps.engine ?? (enabled ? await detectVoiceEngine(deps.bridge).catch(() => noopEngine) : noopEngine);
     if (destroyed) return;
     ready = true;
     emit();
+    if (enabled) void ensureEngine();
     pump();
   };
 
@@ -341,6 +368,7 @@ export function createVoice(deps: VoiceDeps): Voice {
     setEnabled(next) {
       if (deps.embed) return;
       enabled = next;
+      if (next && engine.kind === 'none') void ensureEngine();
       if (!next) {
         queue.length = 0;
         queuedKeys.clear();

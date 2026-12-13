@@ -149,7 +149,7 @@ function VoiceControl(props: { voice: NonNullable<ControlsProps['voice']>; onTog
             value={voice.volume}
             aria-label="Voice volume"
             onChange={(event) => onVolume?.(Number(event.target.value))}
-            className="voice-volume h-1 w-full cursor-pointer appearance-none rounded-full bg-white/20 accent-[#e6e4df]"
+            className="voice-volume h-1 w-full cursor-pointer accent-[#e6e4df]"
           />
         </div>
       )}
