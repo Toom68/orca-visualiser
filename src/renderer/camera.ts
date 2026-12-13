@@ -32,10 +32,21 @@ export class Camera {
   /** Cursor position the current zoom eases around, canvas CSS px. */
   private focusX = 0;
   private focusY = 0;
-  /** Flight target offset (screen-space `ox`,`oy`) while the director glides. */
-  private flyX = 0;
-  private flyY = 0;
-  private flying = false;
+  /** Programmatic pan flight target — the attention director and the return
+   * digest's doors both steer the map through the one mechanism. Null = no flight. */
+  private panTx: number | null = null;
+  private panTy: number | null = null;
+
+  /** True while a programmatic pan flight is easing toward its target. */
+  get flying(): boolean {
+    return this.panTx !== null;
+  }
+
+  /** Any real pointer input wins over a flight in progress. */
+  private clearFlight(): void {
+    this.panTx = null;
+    this.panTy = null;
+  }
 
   get zoom(): number {
     return ZOOM_STEPS[this.zoomIndex] ?? 1;
@@ -43,19 +54,19 @@ export class Camera {
 
   /** Begin a pan drag; `x,y` are canvas CSS px. */
   grabPan(x: number, y: number): void {
+    this.clearFlight();
     this.mode = 'pan';
     this.lastX = x;
     this.lastY = y;
     this.rotVelocity = 0;
-    this.flying = false;
   }
 
   /** Begin a rotate drag (modifier-held). `angle` is pointer angle about the hub, radians. */
   grabRotate(angle: number): void {
+    this.clearFlight();
     this.mode = 'rotate';
     this.lastAngle = angle;
     this.rotVelocity = 0;
-    this.flying = false;
   }
 
   /** Move the grabbed pointer; `angle` is pointer angle about the hub, `dt` seconds since the previous sample. */
@@ -87,9 +98,9 @@ export class Camera {
    * Returns the signed number of detents actually crossed (0 at the bounds).
    */
   zoomBy(units: number, fx = 0, fy = 0): number {
+    this.clearFlight();
     this.focusX = fx;
     this.focusY = fy;
-    this.flying = false;
     this.wheelAcc += units;
     const steps = Math.trunc(this.wheelAcc);
     if (steps === 0) return 0;
@@ -111,14 +122,13 @@ export class Camera {
    * live; any user navigation input cancels it.
    */
   flyTo(ox: number, oy: number): void {
-    this.flyX = ox;
-    this.flyY = oy;
-    this.flying = true;
+    this.panTx = ox;
+    this.panTy = oy;
   }
 
   /** End a director flight without snapping. */
   stopFly(): void {
-    this.flying = false;
+    this.clearFlight();
   }
 
   update(dt: number, reduced: boolean): void {
@@ -131,10 +141,14 @@ export class Camera {
       this.ox = this.focusX - (this.focusX - this.ox) * k;
       this.oy = this.focusY - (this.focusY - this.oy) * k;
     }
-    if (this.flying) {
-      this.ox = reduced ? this.flyX : damp(this.ox, this.flyX, 5.2, dt);
-      this.oy = reduced ? this.flyY : damp(this.oy, this.flyY, 5.2, dt);
-      if (Math.abs(this.ox - this.flyX) < 0.4 && Math.abs(this.oy - this.flyY) < 0.4) this.flying = false;
+    if (this.panTx !== null && this.panTy !== null) {
+      this.ox = reduced ? this.panTx : damp(this.ox, this.panTx, 5.5, dt);
+      this.oy = reduced ? this.panTy : damp(this.oy, this.panTy, 5.5, dt);
+      if (Math.abs(this.ox - this.panTx) < 0.6 && Math.abs(this.oy - this.panTy) < 0.6) {
+        this.ox = this.panTx;
+        this.oy = this.panTy;
+        this.clearFlight();
+      }
     }
     if (this.mode !== null || reduced || Math.abs(this.rotVelocity) < 0.002) {
       if (this.mode === null || reduced) this.rotVelocity = 0;
@@ -145,6 +159,7 @@ export class Camera {
   }
 
   reset(): void {
+    this.clearFlight();
     this.rot = 0;
     this.rotVelocity = 0;
     this.zoomIndex = DEFAULT_ZOOM_INDEX;
@@ -155,7 +170,6 @@ export class Camera {
     this.focusY = 0;
     this.wheelAcc = 0;
     this.mode = null;
-    this.flying = false;
   }
 }
 

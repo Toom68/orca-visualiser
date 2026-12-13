@@ -2,7 +2,7 @@ import { mountControls, notifyUpdate, type ProjectOption, type RecordChoice } fr
 import { createRenderer, parseRecord, projectKeyOf, projectLabelOf, type Renderer } from './renderer';
 import { createSource } from './sources';
 import { initUpdater } from './updater';
-import type { AgentNode, CollectorCapabilities, DataMode, MachineStatus, StreamMessage, VizSource, VizState } from './shared/contract';
+import type { AgentNode, CollectorCapabilities, DataMode, MachineStatus, StreamMessage, VizEvent, VizSource, VizState } from './shared/contract';
 import { mountNowPlayingStrip } from './music/strip';
 import type { DemoMusicScene } from './music/demo-source';
 import { LifecycleLedger, parkAgent, resumeAgent } from './lifecycle';
@@ -10,6 +10,9 @@ import { confirmAction } from './renderer/confirm';
 import { createTauriBridge } from './collector/bridge-tauri';
 import { agentName } from './renderer/format';
 import { createVoice } from './voice/voice';
+import { AwayWatcher } from './away/away';
+import { AwayJournal, composeDigest } from './away/journal';
+import { DigestCard } from './renderer/digest';
 
 export interface App {
   destroy(): void;
@@ -113,6 +116,22 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
       return applyFilter(latestRaw);
     };
     (window as unknown as { __ovFocusLog: { id: string; terminal: string | null; environment: string }[] }).__ovFocusLog = [];
+    (
+      window as unknown as {
+        __ovAway: {
+          status(): { away: boolean; sinceMs: number | null; entries: number; card: boolean };
+          /** Drives the real return path — same handler the watcher calls. */
+          show(awayMs: number, sinceMs?: number): void;
+          hide(): void;
+          tick(): Promise<void>;
+        };
+      }
+    ).__ovAway = {
+      status: () => ({ away: watcher.away, sinceMs: watcher.sinceMs, entries: journal.size, card: digest.visible }),
+      show: (awayMs, sinceMs) => onReturn({ awaySinceMs: sinceMs ?? Date.now() - awayMs, awayMs }),
+      hide: () => digest.dismiss(),
+      tick: () => watcher.tick(),
+    };
   }
 
   const renderer: Renderer = createRenderer(root, {
@@ -133,6 +152,26 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
   let ledger = new LifecycleLedger();
   let latestRaw: VizState | null = null;
 
+  /* ------------------------------------------------- the return digest */
+  // Away detection watches OS idle; the journal keeps the memory-only list of
+  // things worth reporting when you come back. Embeds never get either — the
+  // feature is chrome of the standalone instrument.
+  const journal = new AwayJournal();
+  const digest = new DigestCard(renderer.arenaHost, {
+    onNavigate: (agentId) => renderer.revealAgent(agentId),
+  });
+  const onReturn = (info: { awaySinceMs: number; awayMs: number }): void => {
+    // A small grace past the detected edge: input-idle and event clocks are
+    // both honest but never exactly aligned.
+    const lines = composeDigest(journal.entriesSince(info.awaySinceMs - 15_000), Date.now());
+    if (lines.length) digest.show(lines, info.awayMs);
+  };
+  const watcher = new AwayWatcher({
+    probe: () => lifecycleBridge?.systemIdle?.() ?? Promise.resolve(null),
+    onReturn,
+  });
+  if (!options.embed) watcher.start();
+
   const shownState = (): VizState | null => (latestRaw ? ledger.apply(latestRaw) : null);
 
   const refreshLifecycleView = (): void => {
@@ -146,21 +185,20 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
     refreshLifecycleView();
   };
 
-  const pushLifecycleEvent = (node: AgentNode, text: string): void => {
-    const events = [
-      {
-        id: `lifecycle:${node.id}:${Date.now()}`,
-        seq: Date.now(),
-        atMs: Date.now(),
-        type: 'state_changed' as const,
-        tag: 'STATE' as const,
-        agentId: node.id,
-        targetId: null,
-        text: `${agentName(latestRaw, node.id) || node.id} — ${text}`,
-      },
-    ];
-    renderer.pushEvents(events);
-    voice.pushEvents(events);
+  const pushLifecycleEvent = (node: AgentNode, text: string, kind?: 'park' | 'resume'): void => {
+    const ev: VizEvent = {
+      id: `lifecycle:${kind ?? 'note'}:${node.id}:${Date.now()}`,
+      seq: Date.now(),
+      atMs: Date.now(),
+      type: 'state_changed',
+      tag: 'STATE',
+      agentId: node.id,
+      targetId: null,
+      text: `${agentName(latestRaw, node.id) || node.id} — ${text}`,
+    };
+    journal.pushEvents([ev]);
+    renderer.pushEvents([ev]);
+    voice.pushEvents([ev]);
   };
 
   const requestPark = (node: AgentNode): void => {
@@ -183,7 +221,7 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
         }),
       onChange: refresh,
     }).then((outcome) => {
-      if (outcome === 'parked') pushLifecycleEvent(node, 'parked by user — terminal closed');
+      if (outcome === 'parked') pushLifecycleEvent(node, 'parked by user — terminal closed', 'park');
       else if (outcome === 'failed') {
         const error = ledger.entry(node.id)?.lastError ?? 'unknown error';
         console.warn(`[lifecycle] park ${label} failed: ${error}`);
@@ -197,7 +235,7 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
     if (!lifecycleBridge?.agentLifecycle) return;
     const node = ledger.entry(agentId)?.node;
     void resumeAgent({ ledger, lifecycle: lifecycleBridge.agentLifecycle, agentId, onChange: refresh }).then((outcome) => {
-      if (outcome === 'resumed' && node) pushLifecycleEvent(node, 'resumed by user — new terminal');
+      if (outcome === 'resumed' && node) pushLifecycleEvent(node, 'resumed by user — new terminal', 'resume');
       else if (outcome === 'failed') {
         const error = ledger.entry(agentId)?.lastError ?? 'unknown error';
         console.warn(`[lifecycle] resume ${agentId} failed: ${error}`);
@@ -306,11 +344,13 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
         break;
       case 'snapshot':
         latestRaw = msg.state;
+        journal.learnState(msg.state, msg.state.generatedAtMs);
         refresh();
         applyFilter(latestRaw);
         voice.setState(msg.state);
         break;
       case 'events':
+        journal.pushEvents(msg.events);
         renderer.pushEvents(msg.events);
         voice.pushEvents(msg.events);
         break;
@@ -391,6 +431,8 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
     generation += 1;
     source?.stop();
     renderer.reset();
+    journal.reset();
+    digest.dismiss();
     ledger = new LifecycleLedger();
     ledger.enabled = mode === 'live' && Boolean(lifecycleBridge?.agentLifecycle);
     latestRaw = null;
@@ -417,6 +459,8 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
     destroy() {
       generation += 1;
       window.removeEventListener('keydown', onKey);
+      watcher.stop();
+      digest.destroy();
       disposeUpdater();
       source?.stop();
       controls.unmount();

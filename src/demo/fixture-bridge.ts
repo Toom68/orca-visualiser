@@ -194,6 +194,11 @@ export class FixtureBridge implements Bridge {
   async saveMachineSettings(_settings: MachineSettings): Promise<MachineStatus> {
     return machineStatusExample('healthy');
   }
+
+  /** The demo has no real OS to ask — idle is honestly unavailable. */
+  async systemIdle(): Promise<number | null> {
+    return null;
+  }
 }
 
 export function createFixtureBridge(options: FixtureBridgeOptions = {}): FixtureBridge {

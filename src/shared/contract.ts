@@ -541,4 +541,9 @@ export interface Bridge {
    * platform has no speech backend — the caller then marks voice unavailable.
    */
   voiceSpeak?(text: string, volume: number): Promise<boolean>;
+  /**
+   * Seconds since the last OS-level user input on this machine; `null` where
+   * the platform cannot answer. `null` is honest unavailability — never zero.
+   */
+  systemIdle?(): Promise<number | null>;
 }

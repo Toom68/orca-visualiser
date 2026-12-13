@@ -304,6 +304,7 @@ export class Wheel {
   /* ------------------------------------------------------ camera + select */
   private camera = new Camera();
   private selectedId: string | null = null;
+  /** Node a programmatic flight is gliding toward — set by the return digest. */
   private pDown = false;
   private pMoved = false;
   private pOnNode = false;
@@ -557,6 +558,20 @@ export class Wheel {
     this.flyId = id;
     this.flyUntil = this.time + 1600;
     return true;
+  }
+
+  /**
+   * Glide the camera so the agent's node lands near canvas centre — the
+   * digest's doors. Filtered-out or gone nodes keep their selection only;
+   * there is nothing honest to fly to.
+   */
+  flyToAgent(id: string): void {
+    const v = this.workers.get(id) ?? this.satellites.get(id);
+    if (!v || v.gone || v.filteredOut) return;
+    this.flyId = id;
+    this.flyUntil = this.time + 2400;
+    const z = this.camera.zoomC;
+    this.camera.flyTo(this.cssW / 2 - v.wx * z, this.cssH * 0.52 - v.wy * z);
   }
 
   /** Camera readback for the CDP harness: pan offset + eased/detented zoom. */
@@ -1133,16 +1148,23 @@ export class Wheel {
 
   private update(dt: number, t: number): void {
     this.camera.update(dt, this.reduced);
-    // The director's flight: keep aiming at the live world position so the
-    // node lands at centre even while its ring is still settling.
+    // The flight re-aim: the target node still drifts on its orbit, so aim
+    // each frame until the camera is essentially on it — or the node vanishes,
+    // a pointer flight-cancel ends it, or the flight window expires.
     if (this.flyId) {
       const v = this.workers.get(this.flyId) ?? this.satellites.get(this.flyId);
-      if (!v || v.gone || t >= this.flyUntil) {
+      if (!v || v.gone || !this.camera.flying || this.time >= this.flyUntil) {
         this.flyId = null;
         this.camera.stopFly();
       } else {
         const z = this.camera.zoomC;
-        this.camera.flyTo(this.cssW / 2 - v.wx * z, this.cssH / 2 - v.wy * z);
+        const tox = this.cssW / 2 - v.wx * z;
+        const toy = this.cssH * 0.52 - v.wy * z;
+        if (Math.hypot(this.camera.ox - tox, this.camera.oy - toy) < 3) {
+          this.flyId = null;
+        } else {
+          this.camera.flyTo(tox, toy);
+        }
       }
     }
     this.rotC = this.camera.rot;

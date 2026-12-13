@@ -546,6 +546,55 @@ throw new Error(`no debug target — chrome may have failed to start (exit=${chr
   check('voice toggle flips state', voiceBefore === '1' && voiceAfter === '0', `on=${voiceBefore} -> ${voiceAfter}`);
   await evalJs(`document.querySelector('[data-voice-toggle]')?.click()`);
 
+  // --- 14. return digest: quiet when nothing happened, doors when it did --
+  // The seam drives the watcher's real onReturn path; the "empty window" case
+  // asks for a window starting in the future, which can contain no entries.
+  await evalJs('window.__ovAway.show(60_000, Date.now() + 60_000)');
+  await sleep(300);
+  const cardEmpty = await evalJs('window.__ovAway.status().card');
+  check('digest stays quiet on an empty away window', cardEmpty === false, `card=${cardEmpty}`);
+
+  const entries = await evalJs('window.__ovAway.status().entries');
+  await evalJs('window.__ovAway.show(47 * 60_000, Date.now() - 47 * 60_000)');
+  await sleep(400);
+  const cardInfo = await evalJs(
+    `(() => {
+      const d = document.querySelector('.digest');
+      if (!d) return null;
+      return { header: d.querySelector('.digest-head') ? true : false, doors: [...d.querySelectorAll('.digest-name')].map((b) => b.dataset.agent) };
+    })()`,
+  );
+  check('return digest shows on return with news', cardInfo !== null && cardInfo.header === true && entries > 0, `card=${cardInfo !== null} journal=${entries}`);
+
+  if (cardInfo && cardInfo.doors.length) {
+    const door = cardInfo.doors[0];
+    const cam0d = JSON.parse(await evalJs('JSON.stringify(window.__ovCamera())'));
+    const dr = await evalJs(
+      `(() => { const r = document.querySelector('.digest-name').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+    );
+    await clickAt(dr.x, dr.y);
+    await sleep(900);
+    const sel = await evalJs('window.__ovSelected()');
+    const cam1d = JSON.parse(await evalJs('JSON.stringify(window.__ovCamera())'));
+    const doorPos = await evalJs(
+      `(() => { const n = window.__ovNodePos().find((n) => n.id === ${JSON.stringify(door)}); return n ? { x: n.x, y: n.y } : null; })()`,
+    );
+    // Flight lands the node near canvas centre; a gone node only selects.
+    const centred = doorPos ? Math.hypot(doorPos.x - rect.w / 2, doorPos.y - rect.h * 0.52) < 90 : true;
+    check(
+      'digest door selects + flies the camera',
+      sel === door && centred,
+      `door=${door} selected=${sel} pos=${JSON.stringify(doorPos)} pan ${Math.round(cam0d.ox)},${Math.round(cam0d.oy)} -> ${Math.round(cam1d.ox)},${Math.round(cam1d.oy)}`,
+    );
+  } else {
+    check('digest door selects + flies the camera', false, 'no named doors on the card');
+  }
+
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await sleep(200);
+  const cardAfterEsc = await evalJs('document.querySelector(".digest") === null');
+  check('Esc dismisses the digest', cardAfterEsc === true, `gone=${cardAfterEsc}`);
 
   const fps = await evalJs('JSON.stringify(window.__ovFps ? window.__ovFps.stats() : null)');
   console.log('fps:', fps ?? 'n/a');

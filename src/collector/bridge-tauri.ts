@@ -74,5 +74,12 @@ export function createTauriBridge(): Bridge {
         return false;
       }
     },
+    async systemIdle(): Promise<number | null> {
+      try {
+        return await invoke<number | null>('system_idle');
+      } catch {
+        return null;
+      }
+    },
   };
 }

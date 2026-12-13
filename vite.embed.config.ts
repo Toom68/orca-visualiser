@@ -52,6 +52,9 @@ function embedStubs(): Plugin {
       if (/(^|\/)bridge-tauri$/.test(source)) return stub('stub-tauri.ts');
       if (source === './updater') return stub('stub-updater.ts');
       if (source === './controls') return stub('stub-controls.ts');
+      // The away story is desktop chrome — the embed never sees it.
+      if (/(^|\/)away\/(away|journal)$/.test(source)) return stub('stub-away.ts');
+      if (/(^|\/)renderer\/digest$/.test(source)) return stub('stub-digest.ts');
       return null;
     },
   };

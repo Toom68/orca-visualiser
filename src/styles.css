@@ -807,6 +807,86 @@ ol,ul { list-style: none; }
 .confirm-btn:hover { color: var(--text); border-color: rgba(230,228,223,0.32); }
 .confirm-btn-act { color: var(--text); }
 
+/* ------------------------------------------------------------- digest */
+/* The return digest — "while you were away". Flat chrome, a dot-matrix header,
+   and a dithered frame (a checkerboard border in the canvas's grammar). Each
+   agent name is a door: it selects the node and flies the camera there. */
+.digest {
+  position: absolute;
+  left: 50%;
+  bottom: 1.4rem;
+  transform: translateX(-50%);
+  z-index: 8;
+  width: min(26rem, calc(100% - 3rem));
+  padding: 0.75rem 0.9rem 0.7rem;
+  border: 3px solid transparent;
+  border-radius: 2px;
+  background:
+    linear-gradient(var(--panel), var(--panel)) padding-box,
+    repeating-conic-gradient(rgba(230,228,223,0.30) 0% 25%, rgba(230,228,223,0.07) 0% 50%) border-box;
+  background-size: auto, 4px 4px;
+  pointer-events: auto;
+  animation: digest-in 420ms var(--ease-out);
+}
+@keyframes digest-in {
+  from { opacity: 0; transform: translateX(-50%) translateY(8px); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .digest { animation: none; }
+}
+.digest-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.55rem;
+}
+.digest-title canvas { display: block; }
+.digest-x {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0 0.15rem;
+  font: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1;
+  color: var(--faint);
+  cursor: pointer;
+}
+.digest-x:hover { color: var(--text); }
+.digest-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.digest-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 0.45rem;
+  font-size: var(--fs-body);
+  line-height: 1.45;
+}
+.digest-phrase { color: var(--text); flex: none; }
+.digest-line[data-tone="warn"] .digest-phrase { color: var(--text); }
+.digest-line[data-tone="bad"] .digest-phrase { color: var(--stall); }
+.digest-names,
+.digest-detail { color: var(--dim); }
+.digest-name {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px dotted var(--faint);
+  padding: 0;
+  font: inherit;
+  color: var(--dim);
+  cursor: pointer;
+}
+.digest-name:hover { color: var(--text); border-bottom-color: var(--text); }
+
 /* ------------------------------------------------------------------- feed */
 .feed-clip { flex: 1; min-height: 0; overflow: hidden; padding: 0.25rem 0.5rem 0.4rem; }
 .feed-list { will-change: transform; }

@@ -16,6 +16,7 @@ fn main() {
             "now_playing_snapshot",
             "now_playing_control",
             "agent_lifecycle",
+            "system_idle",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

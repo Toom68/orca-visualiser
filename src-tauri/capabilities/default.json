@@ -21,6 +21,7 @@
     "allow-voice-speak",
     "allow-now-playing-snapshot",
     "allow-now-playing-control",
-    "allow-agent-lifecycle"
+    "allow-agent-lifecycle",
+    "allow-system-idle"
   ]
 }
