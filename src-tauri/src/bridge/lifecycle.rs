@@ -21,6 +21,12 @@ use super::source::{run_executable, valid_dispatch_id, valid_environment_selecto
  * - notify  → `orca orchestration send --to run:<id> --type status`: a
  *   non-waking status mail to the owning run, so the orchestrator can see the
  *   park through the honest existing channel.
+ * - message → `orca orchestration send --to dispatch:<id> --type question`:
+ *   talk-back — a typed user line delivered as worker mail. `question` is the
+ *   gentle "act on this" shape: default queue delivery waits behind a busy
+ *   worker's turn instead of interrupting it, and a finished worker receives
+ *   it as a follow-up task. `--type status` was rejected because it is
+ *   recorded passively and a working agent may never see it.
  */
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
@@ -42,6 +48,13 @@ pub enum LifecycleRequest {
     #[serde(rename_all = "camelCase")]
     Focus {
         terminal: String,
+        environment: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Message {
+        target: String,
+        subject: String,
+        body: String,
         environment: Option<String>,
     },
 }
@@ -76,6 +89,37 @@ fn valid_resume_dir(value: &str) -> bool {
 /// control characters, so it can never smuggle option parsing or newlines.
 fn valid_agent_label(value: &str) -> bool {
     !value.is_empty() && value.len() <= 160 && value.chars().all(|c| !c.is_control())
+}
+
+/// A talk-back address: `dispatch:`/`run:`/`bot:` plus the id shape that
+/// prefix implies. Passed verbatim as one argv word — the check exists to
+/// keep the allowlist closed, not to make the value shell-safe.
+fn valid_message_target(value: &str) -> bool {
+    if let Some(rest) = value.strip_prefix("dispatch:") {
+        return valid_dispatch_id(rest);
+    }
+    if let Some(rest) = value.strip_prefix("run:") {
+        return valid_run_id(rest);
+    }
+    if let Some(rest) = value.strip_prefix("bot:") {
+        return !rest.is_empty()
+            && rest.len() <= 64
+            && rest
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    }
+    false
+}
+
+/// Freeform text the user typed: bounded and free of control characters,
+/// which a text field cannot express anyway. `allow_newlines` is for the
+/// body — a subject must stay a single line.
+fn valid_mail_text(value: &str, max: usize, allow_newlines: bool) -> bool {
+    !value.is_empty()
+        && value.len() <= max
+        && value
+            .chars()
+            .all(|c| !c.is_control() || (allow_newlines && (c == '\n' || c == '\t')))
 }
 
 fn base(words: &[&str]) -> Vec<String> {
@@ -174,6 +218,45 @@ pub fn lifecycle_argv(req: &LifecycleRequest) -> Result<Vec<String>, String> {
             argv.push(env.to_string());
             argv.push("--terminal".to_string());
             argv.push(terminal.clone());
+            argv.push("--json".to_string());
+            Ok(argv)
+        }
+        LifecycleRequest::Message {
+            target,
+            subject,
+            body,
+            environment,
+        } => {
+            if !valid_message_target(target) {
+                return Err("invalid message target".to_string());
+            }
+            if !valid_mail_text(subject, 120, false) {
+                return Err("invalid subject".to_string());
+            }
+            if !valid_mail_text(body, 2000, true) {
+                return Err("invalid body".to_string());
+            }
+            let env = environment.as_deref().unwrap_or("local");
+            if !valid_environment_selector(env) {
+                return Err("invalid environment selector".to_string());
+            }
+            // Same environment scoping as focus: a remote agent's dispatch
+            // belongs to the paired Orca that issued it.
+            let mut argv = vec![
+                "orca".to_string(),
+                "orchestration".to_string(),
+                "send".to_string(),
+            ];
+            argv.push("--environment".to_string());
+            argv.push(env.to_string());
+            argv.push("--to".to_string());
+            argv.push(target.clone());
+            argv.push("--type".to_string());
+            argv.push("question".to_string());
+            argv.push("--subject".to_string());
+            argv.push(subject.clone());
+            argv.push("--body".to_string());
+            argv.push(body.clone());
             argv.push("--json".to_string());
             Ok(argv)
         }
@@ -366,6 +449,96 @@ mod tests {
         .is_err());
         assert!(argv(LifecycleRequest::Focus {
             terminal: "term_abc-123".to_string(),
+            environment: Some("bad\nenv".to_string()),
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn message_builds_question_send() {
+        let out = argv(LifecycleRequest::Message {
+            target: "dispatch:ctx_0123456789ab".to_string(),
+            subject: "status check".to_string(),
+            body: "one-line status, please".to_string(),
+            environment: None,
+        })
+        .expect("valid message");
+        assert_eq!(
+            out,
+            vec![
+                "orca",
+                "orchestration",
+                "send",
+                "--environment",
+                "local",
+                "--to",
+                "dispatch:ctx_0123456789ab",
+                "--type",
+                "question",
+                "--subject",
+                "status check",
+                "--body",
+                "one-line status, please",
+                "--json"
+            ]
+        );
+    }
+
+    #[test]
+    fn message_accepts_each_target_shape_and_scopes_environment() {
+        for target in ["run:run_0123456789ab", "dispatch:ctx_0123456789ab", "bot:devin-cli_2"] {
+            let out = argv(LifecycleRequest::Message {
+                target: target.to_string(),
+                subject: "s".to_string(),
+                body: "b".to_string(),
+                environment: None,
+            })
+            .expect("valid target");
+            assert!(out.contains(&target.to_string()));
+        }
+        let remote = argv(LifecycleRequest::Message {
+            target: "dispatch:ctx_0123456789ab".to_string(),
+            subject: "s".to_string(),
+            body: "b".to_string(),
+            environment: Some("env-upstairs".to_string()),
+        })
+        .expect("valid remote message");
+        assert_eq!(&remote[3..5], &["--environment", "env-upstairs"]);
+    }
+
+    #[test]
+    fn message_rejects_bad_targets_text_and_environment() {
+        let msg = |target: &str, subject: &str, body: &str| LifecycleRequest::Message {
+            target: target.to_string(),
+            subject: subject.to_string(),
+            body: body.to_string(),
+            environment: None,
+        };
+        for req in [
+            msg("", "s", "b"),
+            msg("dispatch:", "s", "b"),
+            msg("dispatch:ctx_bad", "s", "b"),
+            msg("dispatch:ctx_0123456789ab extra", "s", "b"),
+            msg("run_run_0123456789ab", "s", "b"),
+            msg("term_abc-123", "s", "b"),
+            msg("bot:", "s", "b"),
+            msg("dispatch:ctx_0123456789ab", "", "b"),
+            msg("dispatch:ctx_0123456789ab", "s", ""),
+            msg("dispatch:ctx_0123456789ab", "sub\nject", "b"),
+            msg("dispatch:ctx_0123456789ab", "s", "bad\x07bell"),
+        ] {
+            assert!(argv(req).is_err(), "expected rejection");
+        }
+        let long_subject = "x".repeat(121);
+        let long_body = "x".repeat(2001);
+        assert!(argv(msg("dispatch:ctx_0123456789ab", &long_subject, "b")).is_err());
+        assert!(argv(msg("dispatch:ctx_0123456789ab", "s", &long_body)).is_err());
+        // Newlines are legitimate mail body content.
+        assert!(argv(msg("dispatch:ctx_0123456789ab", "s", "line one\nline two")).is_ok());
+        assert!(argv(LifecycleRequest::Message {
+            target: "dispatch:ctx_0123456789ab".to_string(),
+            subject: "s".to_string(),
+            body: "b".to_string(),
             environment: Some("bad\nenv".to_string()),
         })
         .is_err());

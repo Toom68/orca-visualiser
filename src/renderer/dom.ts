@@ -138,6 +138,12 @@ export function buildStage(root: HTMLElement): StageRefs {
       <span class="shell-act-note"></span>
       <button type="button" class="shell-act shell-ghosts" data-lc="toggleGhosts" hidden></button>
     </div>
+    <div class="shell-talk" hidden>
+      <span class="shell-talk-prompt" aria-hidden="true"></span>
+      <input class="shell-talk-input" type="text" maxlength="1900" spellcheck="false" autocomplete="off" placeholder="message the agent…" />
+      <button type="button" class="shell-act shell-nudge" data-tb="nudge">nudge</button>
+      <span class="shell-talk-note"></span>
+    </div>
   </section>
 
   <section class="panel feed" aria-label="Event feed">

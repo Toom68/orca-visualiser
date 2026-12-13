@@ -502,6 +502,26 @@ throw new Error(`no debug target — chrome may have failed to start (exit=${chr
     check('music strip grip drag', Math.abs(ha.x - hb.x) > 60 || Math.abs(ha.y - hb.y) > 30, `host ${Math.round(hb.x)},${Math.round(hb.y)} -> ${Math.round(ha.x)},${Math.round(ha.y)}`);
   }
 
+  // --- 12. talk-back input: present, honestly disabled in fixture mode ---
+  cur = await snapshot();
+  const talkNode = cur[cur.length - 1];
+  const tbp = toClient(talkNode);
+  await clickAt(tbp.x, tbp.y);
+  await sleep(400);
+  const talk = await evalJs(
+    `(() => {
+      const row = document.querySelector('.shell-talk');
+      const input = document.querySelector('.shell-talk-input');
+      const note = document.querySelector('.shell-talk-note');
+      return row && input && note ? { hidden: row.hidden, disabled: input.disabled, note: note.textContent ?? '', prompt: !!row.querySelector('.shell-talk-prompt canvas, .shell-talk-prompt *') } : null;
+    })()`,
+  );
+  check(
+    'talk-back input present, honestly disabled',
+    talk !== null && talk.hidden === false && talk.disabled === true && talk.note.length > 0,
+    JSON.stringify(talk),
+  );
+
   const fps = await evalJs('JSON.stringify(window.__ovFps ? window.__ovFps.stats() : null)');
   console.log('fps:', fps ?? 'n/a');
 } finally {

@@ -2,13 +2,13 @@ import { mountControls, notifyUpdate, type ProjectOption, type RecordChoice } fr
 import { createRenderer, parseRecord, projectKeyOf, projectLabelOf, type Renderer } from './renderer';
 import { createSource } from './sources';
 import { initUpdater } from './updater';
-import type { AgentNode, CollectorCapabilities, DataMode, MachineStatus, StreamMessage, VizSource, VizState } from './shared/contract';
+import type { AgentNode, CollectorCapabilities, DataMode, MachineStatus, StreamMessage, VizEvent, VizSource, VizState } from './shared/contract';
 import { mountNowPlayingStrip } from './music/strip';
 import type { DemoMusicScene } from './music/demo-source';
-import { LifecycleLedger, parkAgent, resumeAgent } from './lifecycle';
+import { LifecycleLedger, NUDGE_BODY, NUDGE_SUBJECT, parkAgent, resumeAgent, sendTalkback } from './lifecycle';
 import { confirmAction } from './renderer/confirm';
 import { createTauriBridge } from './collector/bridge-tauri';
-import { agentName } from './renderer/format';
+import { agentName, truncate } from './renderer/format';
 
 export interface App {
   destroy(): void;
@@ -141,14 +141,14 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
     refreshLifecycleView();
   };
 
-  const pushLifecycleEvent = (node: AgentNode, text: string): void => {
+  const pushLifecycleEvent = (node: AgentNode, text: string, type: VizEvent['type'] = 'state_changed', tag: VizEvent['tag'] = 'STATE'): void => {
     renderer.pushEvents([
       {
         id: `lifecycle:${node.id}:${Date.now()}`,
         seq: Date.now(),
         atMs: Date.now(),
-        type: 'state_changed',
-        tag: 'STATE',
+        type,
+        tag,
         agentId: node.id,
         targetId: null,
         text: `${agentName(latestRaw, node.id) || node.id} — ${text}`,
@@ -305,6 +305,37 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
     if (node) requestFocus(node);
   };
 
+  /**
+   * The talk-back line: mail the selected agent through the orchestration
+   * channel. The subject is the first line of the typed text; the body carries
+   * honest provenance — the agent should know the human at the instrument
+   * typed this, not the app.
+   */
+  renderer.onTalkback = async ({ kind, body }) => {
+    const bridge = lifecycleBridge?.agentLifecycle;
+    const shown = shownState();
+    const id = renderer.selectedId();
+    const node = id && shown ? shown.agents.find((a) => a.id === id) ?? (shown.coordinator?.id === id ? shown.coordinator : null) : null;
+    if (!bridge || !ledger.enabled || !latestRaw || !node) return false;
+    const text = body.trim();
+    if (kind === 'message' && !text) return false;
+    const subject = kind === 'nudge' ? NUDGE_SUBJECT : truncate(text.split('\n')[0]!, 72);
+    const ask = kind === 'nudge' ? NUDGE_BODY : text;
+    const outcome = await sendTalkback({
+      ledger,
+      lifecycle: bridge,
+      node,
+      runId: latestRaw.run?.id ?? null,
+      subject,
+      body: `Talk-back from the human operator via Orca Visualiser:\n\n${ask}`,
+      onChange: refresh,
+    });
+    if (outcome === 'sent') pushLifecycleEvent(node, 'talk-back sent to the agent', 'message_sent', 'SEND');
+    else if (outcome === 'failed') pushLifecycleEvent(node, 'talk-back failed — see panel for the error');
+    refresh();
+    return outcome === 'sent';
+  };
+
   renderer.onLifecycleAction = (action) => {
     if (!ledger.enabled || !latestRaw) return;
     switch (action.kind) {
@@ -333,6 +364,7 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
     renderer.reset();
     ledger = new LifecycleLedger();
     ledger.enabled = mode === 'live' && Boolean(lifecycleBridge?.agentLifecycle);
+    ledger.talkback = options.embed !== true;
     latestRaw = null;
     refreshLifecycleView();
     source = createSource(mode, capabilities, machineStatusProvider);

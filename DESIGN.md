@@ -118,10 +118,12 @@ The instrument is no longer purely observational: the user can park a live agent
 keep it on the ring as a ghost, dismiss the ghost from view, and resume it. This is
 a law, not a feature list:
 
-- **The write path is a closed set.** Park, resume, dismiss-view and one honest
-  status notice to the owning run — nothing else exists. Every op runs through the
-  Rust bridge as a fixed argv from an allowlist, re-validated there; there is no
-  free-form input anywhere on this path, and `readonly-guard.test.ts` still fails
+- **The write path is a closed set.** Park, resume, dismiss-view, one honest
+  status notice to the owning run, and talk-back mail to a validated
+  orchestration address — nothing else exists. Every op runs through the
+  Rust bridge as a fixed argv from an allowlist, re-validated there; message
+  text is bounded, control-character-free and passed as exact argv entries,
+  never shell-interpolated. `readonly-guard.test.ts` still fails
   the build if a mutation verb appears outside `bridge/lifecycle.rs`. The app can
   never type into an agent, send a task, or move its own data off the machine.
 - **Park asks first.** A deliberate confirm step — real buttons, Escape cancels,
@@ -136,6 +138,14 @@ a law, not a feature list:
 - **Resume is a real primitive**, never a cosmetic one: a new terminal in the
   agent's own worktree running `devin --resume <session>`. Offered only when the
   session data exists; failures surface as honest text in the panel.
+- **Talk-back speaks through the honest channel.** Selecting an agent with a
+  live orchestration address shows a slim input line at the bottom of the
+  shell panel: a dot-matrix `>` prompt, a mono input, one nudge button.
+  Enter sends the line as orchestration mail (the gentle `question` type —
+  it queues behind a busy turn, never interrupts); Esc blurs, empty sends
+  nothing. A node with no channel keeps the line visible but disabled with
+  the reason spelled out — the instrument never fake-sends. The embed build
+  never renders it; fixture modes show it disabled.
 
 ## RAM chart
 

@@ -1,5 +1,6 @@
 import type { AgentNode, ShellUpdate } from '../shared/contract';
-import type { LifecycleView } from '../lifecycle';
+import type { LifecycleView, TalkbackView } from '../lifecycle';
+import { dotMatrixTextSprite } from './dither';
 import { agentName, modelLabel, taskLabel, truncate } from './format';
 import type { VizState } from '../shared/contract';
 
@@ -20,6 +21,11 @@ const NOTIFY_TEXT: Record<string, string> = {
  */
 export class ShellPanel {
   onAction: ((kind: string) => void) | null = null;
+  /**
+   * Talk-back sends reported outward; the app resolves true when the send
+   * landed (the input then clears). 'nudge' sends the canned status check.
+   */
+  onTalk: ((kind: 'message' | 'nudge', text: string) => Promise<boolean>) | null = null;
   private following = true;
   private lastKey = '';
   private actPark: HTMLButtonElement;
@@ -27,6 +33,11 @@ export class ShellPanel {
   private actDismiss: HTMLButtonElement;
   private actGhosts: HTMLButtonElement;
   private actNote: HTMLElement;
+  private talkRow: HTMLElement;
+  private talkPrompt: HTMLElement;
+  private talkInput: HTMLInputElement;
+  private talkNudge: HTMLButtonElement;
+  private talkNote: HTMLElement;
 
   constructor(
     private root: HTMLElement,
@@ -47,6 +58,37 @@ export class ShellPanel {
       const btn = (event.target as Element).closest<HTMLElement>('[data-lc]');
       if (btn && !(btn as HTMLButtonElement).disabled) this.onAction?.(btn.dataset.lc!);
     });
+
+    this.talkRow = root.querySelector<HTMLElement>('.shell-talk')!;
+    this.talkPrompt = this.talkRow.querySelector<HTMLElement>('.shell-talk-prompt')!;
+    this.talkInput = this.talkRow.querySelector<HTMLInputElement>('.shell-talk-input')!;
+    this.talkNudge = this.talkRow.querySelector<HTMLButtonElement>('[data-tb="nudge"]')!;
+    this.talkNote = this.talkRow.querySelector<HTMLElement>('.shell-talk-note')!;
+    const paintPrompt = (): void => {
+      this.talkPrompt.replaceChildren(dotMatrixTextSprite('>', '#808078', 1));
+    };
+    paintPrompt();
+    void document.fonts?.ready.then(paintPrompt);
+    this.talkInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        // Escape blurs only — it must not fall through to the global deselect.
+        event.stopPropagation();
+        this.talkInput.blur();
+        return;
+      }
+      if (event.key !== 'Enter' || this.talkInput.disabled) return;
+      const text = this.talkInput.value.trim();
+      if (text) void this.fire('message', text);
+    });
+    this.talkNudge.addEventListener('click', () => {
+      if (!this.talkNudge.disabled) void this.fire('nudge', '');
+    });
+  }
+
+  private async fire(kind: 'message' | 'nudge', text: string): Promise<void> {
+    if (!this.onTalk) return;
+    const sent = await this.onTalk(kind, text);
+    if (sent) this.talkInput.value = '';
   }
 
   /** Reflect what the selected agent allows: park, resume, dismiss, ghost toggle. */
@@ -78,9 +120,37 @@ export class ShellPanel {
     this.actGhosts.textContent = view.showHidden ? `hide ${view.hiddenCount} dismissed` : `show ${view.hiddenCount} dismissed`;
   }
 
+  /**
+   * The talk-back line: a dot-matrix prompt, a mono input, one nudge button.
+   * Never fakes a send — when the node has no channel (or the mode has no
+   * live data) it stays visible but disabled with the reason spelled out.
+   */
+  setTalkback(view: TalkbackView): void {
+    this.talkRow.hidden = !view.visible;
+    if (!view.visible) return;
+    const disabled = view.disabledReason !== null || view.sending;
+    this.talkInput.disabled = disabled;
+    this.talkNudge.disabled = disabled;
+    this.talkInput.placeholder = view.disabledReason ? 'no channel' : 'message the agent…';
+    this.talkInput.title = view.disabledReason ?? (view.target ? `Enter sends to ${view.target}` : '');
+    this.talkNudge.title = view.disabledReason ?? 'ask the agent for a one-line status';
+
+    let note = '';
+    if (view.sending) note = 'sending…';
+    else if (view.lastResult === 'sent') note = `sent → ${view.target ?? 'the agent'}`;
+    else if (view.lastResult === 'failed') note = `failed — ${truncate(view.lastError ?? 'send failed', 60)}`;
+    else if (view.disabledReason) note = view.disabledReason;
+    else if (view.target) note = view.target;
+    this.talkNote.textContent = note;
+    this.talkNote.title = view.lastError ?? view.disabledReason ?? '';
+  }
+
   /** Show the panel for `node`; clears until the first shell update lands. */
   setAgent(node: AgentNode | null, state: VizState | null): void {
     this.lastKey = '';
+    // A typed line belongs to the agent it was typed for — never carry it
+    // across a selection change where it might reach the wrong address.
+    this.talkInput.value = '';
     if (!node) {
       this.title.textContent = 'shell';
       this.status.textContent = 'no terminal';
@@ -100,6 +170,7 @@ export class ShellPanel {
 
   hide(): void {
     this.lastKey = '';
+    this.talkInput.value = '';
     this.title.textContent = 'shell';
     this.status.textContent = 'no selection';
     this.status.dataset.kind = 'none';
