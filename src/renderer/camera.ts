@@ -32,6 +32,26 @@ export class Camera {
   /** Cursor position the current zoom eases around, canvas CSS px. */
   private focusX = 0;
   private focusY = 0;
+  /** Programmatic pan flight target — the return digest's doors steer the map. */
+  private panTx: number | null = null;
+  private panTy: number | null = null;
+
+  /** True while a programmatic pan flight is easing toward its target. */
+  get flying(): boolean {
+    return this.panTx !== null;
+  }
+
+  /** Ask the camera to glide its pan offset to (ox, oy); the caller re-aims per frame. */
+  setPanTarget(ox: number, oy: number): void {
+    this.panTx = ox;
+    this.panTy = oy;
+  }
+
+  /** Any real pointer input wins over a flight in progress. */
+  private clearFlight(): void {
+    this.panTx = null;
+    this.panTy = null;
+  }
 
   get zoom(): number {
     return ZOOM_STEPS[this.zoomIndex] ?? 1;
@@ -39,6 +59,7 @@ export class Camera {
 
   /** Begin a pan drag; `x,y` are canvas CSS px. */
   grabPan(x: number, y: number): void {
+    this.clearFlight();
     this.mode = 'pan';
     this.lastX = x;
     this.lastY = y;
@@ -47,6 +68,7 @@ export class Camera {
 
   /** Begin a rotate drag (modifier-held). `angle` is pointer angle about the hub, radians. */
   grabRotate(angle: number): void {
+    this.clearFlight();
     this.mode = 'rotate';
     this.lastAngle = angle;
     this.rotVelocity = 0;
@@ -81,6 +103,7 @@ export class Camera {
    * Returns the signed number of detents actually crossed (0 at the bounds).
    */
   zoomBy(units: number, fx = 0, fy = 0): number {
+    this.clearFlight();
     this.focusX = fx;
     this.focusY = fy;
     this.wheelAcc += units;
@@ -108,6 +131,15 @@ export class Camera {
       this.ox = this.focusX - (this.focusX - this.ox) * k;
       this.oy = this.focusY - (this.focusY - this.oy) * k;
     }
+    if (this.panTx !== null && this.panTy !== null) {
+      this.ox = reduced ? this.panTx : damp(this.ox, this.panTx, 5.5, dt);
+      this.oy = reduced ? this.panTy : damp(this.oy, this.panTy, 5.5, dt);
+      if (Math.abs(this.ox - this.panTx) < 0.6 && Math.abs(this.oy - this.panTy) < 0.6) {
+        this.ox = this.panTx;
+        this.oy = this.panTy;
+        this.clearFlight();
+      }
+    }
     if (this.mode !== null || reduced || Math.abs(this.rotVelocity) < 0.002) {
       if (this.mode === null || reduced) this.rotVelocity = 0;
       return;
@@ -117,6 +149,7 @@ export class Camera {
   }
 
   reset(): void {
+    this.clearFlight();
     this.rot = 0;
     this.rotVelocity = 0;
     this.zoomIndex = DEFAULT_ZOOM_INDEX;

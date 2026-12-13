@@ -290,6 +290,8 @@ export class Wheel {
   /* ------------------------------------------------------ camera + select */
   private camera = new Camera();
   private selectedId: string | null = null;
+  /** Node a programmatic flight is gliding toward — set by the return digest. */
+  private flyId: string | null = null;
   private pDown = false;
   private pMoved = false;
   private pOnNode = false;
@@ -462,6 +464,19 @@ export class Wheel {
     this.camera.reset();
   }
 
+  /**
+   * Glide the camera so the agent's node lands near canvas centre — the
+   * digest's doors. Filtered-out or gone nodes keep their selection only;
+   * there is nothing honest to fly to.
+   */
+  flyToAgent(id: string): void {
+    const v = this.workers.get(id) ?? this.satellites.get(id);
+    if (!v || v.gone || v.filteredOut) return;
+    this.flyId = id;
+    const z = this.camera.zoomC;
+    this.camera.setPanTarget(this.cssW / 2 - v.wx * z, this.cssH * 0.52 - v.wy * z);
+  }
+
   /** Camera readback for the CDP harness: pan offset + eased/detented zoom. */
   cameraState(): { rot: number; zoomIndex: number; zoomC: number; ox: number; oy: number } {
     const c = this.camera;
@@ -517,6 +532,7 @@ export class Wheel {
     this.state = null;
     this.firstState = true;
     this.selectedId = null;
+    this.flyId = null;
     this.camera.reset();
     for (const p of this.pulses) p.active = false;
     for (const s of this.sparks) s.active = false;
@@ -1028,6 +1044,20 @@ export class Wheel {
 
   private update(dt: number, t: number): void {
     this.camera.update(dt, this.reduced);
+    if (this.flyId) {
+      // The target node still drifts on its orbit — re-aim each frame until
+      // the camera is essentially on it, or a pointer flight-cancel ends it.
+      const v = this.workers.get(this.flyId) ?? this.satellites.get(this.flyId);
+      if (!v || !this.camera.flying) {
+        this.flyId = null;
+      } else {
+        const z = this.camera.zoomC;
+        const tox = this.cssW / 2 - v.wx * z;
+        const toy = this.cssH * 0.52 - v.wy * z;
+        if (Math.hypot(this.camera.ox - tox, this.camera.oy - toy) < 3) this.flyId = null;
+        else this.camera.setPanTarget(tox, toy);
+      }
+    }
     this.rotC = this.camera.rot;
     const z = this.camera.zoomC;
     const ox = this.camera.ox;

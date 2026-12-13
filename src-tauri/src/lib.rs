@@ -8,7 +8,7 @@ use bridge::{
     devin_default_model as bridge_devin_default_model, devin_max_row_id as bridge_devin_max_row_id,
     devin_dialogue_since as bridge_devin_dialogue_since, devin_sessions as bridge_devin_sessions, devin_usage_since as bridge_devin_usage_since,
     devin_usage_totals as bridge_devin_usage_totals, machine_status_sync,
-    read_source_sync, save_machine_settings as bridge_save_machine_settings,
+    read_source_sync, save_machine_settings as bridge_save_machine_settings, system_idle_seconds,
     validate_machine_settings_input, DevinDialogueRow, DevinSessionRow, DevinUsageRow, DevinUsageTotal,
     MachineSettings, MachineStatus, SourceRequest, SourceResult,
 };
@@ -128,6 +128,15 @@ async fn now_playing_control(command: now_playing::NowPlayingTransportCommand) -
         .map_err(|error| format!("now playing control task failed: {error}"))?
 }
 
+/// Seconds since the last OS-level user input, or `null` where the platform
+/// cannot answer — the frontend polls this for away detection.
+#[tauri::command]
+async fn system_idle() -> Option<u64> {
+    tauri::async_runtime::spawn_blocking(system_idle_seconds)
+        .await
+        .unwrap_or(None)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -154,6 +163,7 @@ pub fn run() {
             write_vizstate_snapshot,
             now_playing_snapshot,
             now_playing_control,
+            system_idle,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Orca Visualiser");

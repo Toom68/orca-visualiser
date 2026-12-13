@@ -41,6 +41,8 @@ export interface RendererOptions {
 export interface Renderer {
   readonly controlsHost: HTMLElement;
   readonly musicHost: HTMLElement;
+  /** The arena's clipping box — overlay hosts (return digest) mount here. */
+  readonly arenaHost: HTMLElement;
   /** Frame timing stats — also reachable as __ovFps.stats() outside embed builds. */
   fpsStats(): FpsStats;
   /** Selection is reported outward so the app can start the shell source. */
@@ -51,6 +53,8 @@ export interface Renderer {
   onLifecycleAction: ((action: LifecycleAction) => void) | null;
   /** Programmatic select — same path as a click. */
   selectAgent(id: string | null): void;
+  /** Select + glide the camera to the agent's node — the digest's doors. */
+  revealAgent(id: string): void;
   /** Currently selected agent id (debug/test seam). */
   selectedId(): string | null;
   /** Update the shell panel's lifecycle action row. */
@@ -379,12 +383,17 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
   const api: Renderer = {
     controlsHost: refs.controlsHost,
     musicHost: refs.musicHost,
+    arenaHost: refs.wheelWrap,
     fpsStats,
     onAgentSelect: null,
     onAgentFocus: null,
     onLifecycleAction: null,
     selectAgent(id) {
       select(id);
+    },
+    revealAgent(id) {
+      select(id);
+      wheel.flyToAgent(id);
     },
     selectedId() {
       return selected;

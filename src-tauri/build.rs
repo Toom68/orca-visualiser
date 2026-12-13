@@ -14,6 +14,7 @@ fn main() {
             "write_vizstate_snapshot",
             "now_playing_snapshot",
             "now_playing_control",
+            "system_idle",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

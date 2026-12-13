@@ -531,4 +531,9 @@ export interface Bridge {
   writeVizStateSnapshot?(state: VizState): Promise<void>;
   nowPlaying?(): Promise<NowPlayingSnapshot | null>;
   controlNowPlaying?(command: NowPlayingTransportCommand): Promise<boolean>;
+  /**
+   * Seconds since the last OS-level user input on this machine; `null` where
+   * the platform cannot answer. `null` is honest unavailability — never zero.
+   */
+  systemIdle?(): Promise<number | null>;
 }
