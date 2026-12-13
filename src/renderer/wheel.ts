@@ -557,6 +557,10 @@ export class Wheel {
     if (g && isCollapsible(v.data)) g.expanded = true;
     this.flyId = id;
     this.flyUntil = this.time + 1600;
+    // Begin the flight immediately — the frame loop treats a non-flying camera
+    // as user cancellation, so the aim must be live before the next frame.
+    const z = this.camera.zoomC;
+    this.camera.flyTo(this.cssW / 2 - v.wx * z, this.cssH * 0.52 - v.wy * z);
     return true;
   }
 
