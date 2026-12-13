@@ -103,6 +103,9 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
       renderer.nodePositions();
     (window as unknown as { __ovCamera: () => ReturnType<Renderer['cameraState']> }).__ovCamera = () => renderer.cameraState();
     (window as unknown as { __ovRings: () => ReturnType<Renderer['ringInfo']> }).__ovRings = () => renderer.ringInfo();
+    (window as unknown as { __ovAttention: () => ReturnType<Renderer['attentionEntries']> }).__ovAttention = () => renderer.attentionEntries();
+    (window as unknown as { __ovSelect: (id: string | null) => void }).__ovSelect = (id) => renderer.selectAgent(id);
+    (window as unknown as { __ovFocus: (id: string) => boolean }).__ovFocus = (id) => renderer.focusAgent(id);
     (window as unknown as { __ovFilter: (keys: string[]) => number }).__ovFilter = (keys) => {
       hiddenProjects = new Set(keys);
       persistFilter();
@@ -119,6 +122,7 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
     debugGlobals: !options.embed,
     embed: options.embed,
     accent: options.accent,
+    attentionUi: !options.embed,
   });
   const musicStrip = mountNowPlayingStrip(renderer.musicHost, options.musicScene);
 
@@ -233,10 +237,42 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
     window.history.replaceState(null, '', url);
   };
 
+  /* ------------------------------------------------- attention director */
+  // `n` cycles selection through nodes carrying attention in priority order
+  // and flies the camera to each. Hidden projects' attention still counts in
+  // the HUD number — truth — but cycling only visits visible nodes; if all
+  // attention is filtered out the key honestly does nothing. Desktop-only.
+  const directorVisited = new Set<string>();
+  const cycleAttention = (): void => {
+    const entries = renderer.attentionEntries();
+    const visible = entries.filter((entry) => {
+      const node = latestRaw?.agents.find((a) => a.id === entry.id) ?? (latestRaw?.coordinator?.id === entry.id ? latestRaw.coordinator : undefined);
+      return node !== undefined && node !== null && !hiddenProjects.has(projectKeyOf(node));
+    });
+    if (!visible.length) {
+      directorVisited.clear();
+      return;
+    }
+    const remaining = visible.filter((entry) => !directorVisited.has(entry.id));
+    if (!remaining.length) directorVisited.clear();
+    const entry = (remaining.length ? remaining : visible)[0]!;
+    directorVisited.add(entry.id);
+    // Selecting acknowledges — the visit itself is the acknowledgment.
+    renderer.selectAgent(entry.id);
+    renderer.focusAgent(entry.id);
+  };
+
+  const isTypingTarget = (target: EventTarget | null): boolean =>
+    target instanceof HTMLElement && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+
   const onKey = (event: KeyboardEvent): void => {
-    if (event.key !== 'Escape') return;
-    if (record) setRecord(null);
-    else if (renderer.selectedId() !== null) renderer.selectAgent(null);
+    if (event.key === 'Escape') {
+      if (record) setRecord(null);
+      else if (renderer.selectedId() !== null) renderer.selectAgent(null);
+      return;
+    }
+    if (options.embed || event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event.target)) return;
+    if (event.key === 'n' || event.key === 'N') cycleAttention();
   };
   window.addEventListener('keydown', onKey);
 

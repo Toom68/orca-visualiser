@@ -1,4 +1,5 @@
 import type { SourceName, SourceStatus, TaskInfo, VizState } from '../shared/contract';
+import type { AttentionSummary } from '../attention/model';
 import type { StageRefs } from './dom';
 import { easeOutCubic } from './ease';
 import { NA, agentName, formatAgo, formatGb, formatInt, modeBadge, taskPhase, truncate, type TaskPhase } from './format';
@@ -296,6 +297,28 @@ export class Hud {
     li.title = `${t.title}\n${t.status}${t.agentId ? `, ${agentName(state, t.agentId)}` : ''}`;
     li.append(ic, title, status);
     return li;
+  }
+
+  /**
+   * The "needs you" counter: number of nodes carrying any attention, hidden
+   * projects included. Absent entirely at zero — calm is silent. `null`
+   * disables the readout (the embed build has no director).
+   */
+  setAttention(summary: AttentionSummary | null): void {
+    const a = this.refs.attention;
+    if (!summary || summary.count === 0) {
+      a.root.hidden = true;
+      return;
+    }
+    a.root.hidden = false;
+    a.value.textContent = `${summary.count}`;
+    a.root.dataset.top = summary.top ?? 'none';
+    const bits: string[] = [];
+    if (summary.parts.stalled) bits.push(`${summary.parts.stalled} stalled`);
+    if (summary.parts.failed) bits.push(`${summary.parts.failed} failed`);
+    if (summary.parts.mail) bits.push(`${summary.parts.mail} mail`);
+    if (summary.parts.finished) bits.push(`${summary.parts.finished} finished`);
+    a.sub.textContent = bits.join(', ');
   }
 
   private renderHealth(sources: VizState['sources'], now: number): void {

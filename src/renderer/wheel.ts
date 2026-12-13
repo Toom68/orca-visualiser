@@ -1,4 +1,5 @@
 import { PERSON_NODE_ID, type AgentNode, type AgentState, type BranchNode, type HostInfo, type VizEvent, type VizState } from '../shared/contract';
+import { rollupAttention, type AttentionSignal } from '../attention/model';
 import { DotBatch } from './dither';
 import { TAU, angleDelta, clamp, damp, easeInOutCubic, easeOutBack, easeOutCubic, lerp } from './ease';
 import { mono, ui } from './fonts';
@@ -171,6 +172,8 @@ interface RingView {
   chipVis: number;
   chipSprite: TextSprite | null;
   chipEpoch: number;
+  /** Loudest attention pooled inside the chip — collapse must never hide it. */
+  chipAttn: AttentionSignal | null;
 }
 
 const MAX_PULSES = 64;
@@ -262,6 +265,11 @@ export class Wheel {
   private hiddenProjects = new Set<string>();
   /** Members currently filtered out — the honest "N hidden by filter" count. */
   private hiddenByFilter = 0;
+  /** Live attention signals by node id — set per snapshot, read per frame. */
+  private attention = new Map<string, AttentionSignal>();
+  /** Director flight: the node being centred until `flyUntil` (frame clock ms). */
+  private flyId: string | null = null;
+  private flyUntil = 0;
   /** Person node projected to screen space (camera transform of cx/cy). */
   private px = 640;
   private py = 360;
@@ -384,6 +392,9 @@ export class Wheel {
     this.pY0 = p.y;
     this.pLastT = performance.now();
     this.canvas.dataset.dragging = '1';
+    // A hand on the map cancels the director's flight.
+    this.flyId = null;
+    this.camera.stopFly();
     // Maps pan, they don't spin: a drag from empty space pans; Shift keeps the
     // old rotate affordance; a drag that begins on a node drags nothing; a
     // drag that begins on a ring's disc spins that ring on its own pivot.
@@ -508,11 +519,32 @@ export class Wheel {
 
   /** Return the camera to its default detent, centred, unrotated, rings unspun. */
   resetView(): void {
+    this.flyId = null;
     this.camera.reset();
     for (const g of this.rings.values()) {
       g.spin = 0;
       g.spinV = 0;
     }
+  }
+
+  /** Per-snapshot attention signals from the tracker's evaluation (memory-only). */
+  setAttention(signals: Map<string, AttentionSignal>): void {
+    this.attention = signals;
+  }
+
+  /**
+   * The attention director's move: glide the camera so this node lands at
+   * centre. A pooled node expands its ring first — flying somewhere
+   * invisible would be a lie. Returns false for filtered-out or gone nodes.
+   */
+  focusNode(id: string): boolean {
+    const v = this.workers.get(id) ?? this.satellites.get(id);
+    if (!v || v.gone || v.filteredOut) return false;
+    const g = this.rings.get(v.ringKey);
+    if (g && isCollapsible(v.data)) g.expanded = true;
+    this.flyId = id;
+    this.flyUntil = this.time + 1600;
+    return true;
   }
 
   /** Camera readback for the CDP harness: pan offset + eased/detented zoom. */
@@ -530,7 +562,7 @@ export class Wheel {
   }
 
   /** Rings + their chips in canvas CSS px — filter and density test seam. */
-  ringInfo(): { key: string; label: string; x: number; y: number; r: number; liveCount: number; expanded: boolean; spin: number; chip: { x: number; y: number; r: number; n: number } | null }[] {
+  ringInfo(): { key: string; label: string; x: number; y: number; r: number; liveCount: number; expanded: boolean; spin: number; chip: { x: number; y: number; r: number; n: number; attn: string | null } | null }[] {
     const out: ReturnType<Wheel['ringInfo']> = [];
     for (const g of this.rings.values()) {
       out.push({
@@ -542,7 +574,7 @@ export class Wheel {
         liveCount: g.members.filter((m) => !m.leaving).length,
         expanded: g.expanded,
         spin: g.spin,
-        chip: g.chipVis > 0.05 && g.chipN > 0 ? { x: g.chipX, y: g.chipY, r: g.chipR, n: g.chipN } : null,
+        chip: g.chipVis > 0.05 && g.chipN > 0 ? { x: g.chipX, y: g.chipY, r: g.chipR, n: g.chipN, attn: g.chipAttn?.kind ?? null } : null,
       });
     }
     return out;
@@ -571,6 +603,8 @@ export class Wheel {
     this.state = null;
     this.firstState = true;
     this.selectedId = null;
+    this.attention.clear();
+    this.flyId = null;
     this.camera.reset();
     for (const p of this.pulses) p.active = false;
     for (const s of this.sparks) s.active = false;
@@ -676,6 +710,7 @@ export class Wheel {
           chipVis: 0,
           chipSprite: null,
           chipEpoch: 0,
+          chipAttn: null,
         };
         this.rings.set(p.key, g);
       } else {
@@ -1080,10 +1115,23 @@ export class Wheel {
     this.drawSparks(ctx, dt);
     this.drawLabels(ctx, dt);
     this.drawStallRings(ctx, timeMs);
+    this.drawAttentionMarks(ctx, timeMs);
   }
 
   private update(dt: number, t: number): void {
     this.camera.update(dt, this.reduced);
+    // The director's flight: keep aiming at the live world position so the
+    // node lands at centre even while its ring is still settling.
+    if (this.flyId) {
+      const v = this.workers.get(this.flyId) ?? this.satellites.get(this.flyId);
+      if (!v || v.gone || t >= this.flyUntil) {
+        this.flyId = null;
+        this.camera.stopFly();
+      } else {
+        const z = this.camera.zoomC;
+        this.camera.flyTo(this.cssW / 2 - v.wx * z, this.cssH / 2 - v.wy * z);
+      }
+    }
     this.rotC = this.camera.rot;
     const z = this.camera.zoomC;
     const ox = this.camera.ox;
@@ -1117,15 +1165,21 @@ export class Wheel {
       let chipN = 0;
       let chipMx = 0;
       let chipMy = 0;
+      const chipSignals: AttentionSignal[] = [];
       for (const v of g.members) {
         if (isCollapsible(v.data) && !v.leaving) {
           chipN++;
           const a = v.angle + this.rotC + g.spin;
           chipMx += Math.cos(a);
           chipMy += Math.sin(a);
+          const sig = this.attention.get(v.id);
+          if (sig) chipSignals.push(sig);
         }
       }
       g.chipN = chipN;
+      // Collapse survival: pooled attention surfaces on the chip itself, so a
+      // quiet screen provably means a quiet machine.
+      g.chipAttn = rollupAttention(chipSignals);
       // Expanded rings keep the chip as a "−N" badge just off the orbit so
       // the pool can be re-collapsed; otherwise it rides the orbit as "+N".
       const chipTarget = chipN > 0 ? Math.max(1 - Math.min(1, g.expandLevel), g.expanded ? 1 : 0) : 0;
@@ -1238,7 +1292,9 @@ export class Wheel {
     v.r = base * easeOutBack(clamp(v.appear, 0, 1));
     if (!Number.isFinite(v.r) || v.r < 0) v.r = 0;
     v.alpha = easeOutCubic(clamp(v.appear, 0, 1));
-    const gate = v.data.stall ? 1 : this.gateMember;
+    // Attention outranks the density ladder like the stall does: a node the
+    // instrument is pointing at never fades to a ring-only silhouette.
+    const gate = v.data.stall || this.attention.has(v.id) ? 1 : this.gateMember;
     const expand = lerp(1, g?.expandLevel ?? 1, v.collapseC);
     v.vis = v.alpha * v.visC * gate * expand;
   }
@@ -1507,6 +1563,8 @@ export class Wheel {
           ctx.globalAlpha = chipAlpha * 0.75;
           ctx.drawImage(cs.canvas, g.chipX - cs.w / 2, g.chipY + g.chipR + 3, cs.w, cs.h);
         }
+        // Collapse survival: the chip wears its pooled members' loudest signal.
+        if (g.chipAttn) this.drawAttentionMark(ctx, g.chipAttn, g.chipX, g.chipY, g.chipR, chipAlpha, this.time);
       }
 
       this.drawRingLabel(ctx, g, dim);
@@ -1786,23 +1844,28 @@ export class Wheel {
     for (const v of this.workerOrder) {
       if (v.stall < 0.02 || v.filteredOut) continue;
       const { x, y, r } = v;
-      ctx.globalAlpha = v.stall * v.vis;
-      // Steady hot rim: the only saturated object in the system.
+      // Pulsing heat: the rim breathes on a ~1.15 s cycle and two expanding
+      // rings run half a cycle apart, so the alarm never sits still — it must
+      // read from across the room. Still pure flat orange: no dither, no glow.
+      const heat = this.reduced ? 0.5 : 0.5 + 0.5 * Math.sin((t / 1.15) * TAU + v.phase);
+      ctx.globalAlpha = v.stall * v.vis * (0.78 + 0.22 * heat);
       ctx.strokeStyle = STALL_HEX;
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.2 + heat * 1.1;
       ctx.beginPath();
       ctx.arc(x, y, r + 5, 0, TAU);
       ctx.stroke();
-      // One crisp expanding ring keeps the alarm kinetic without bloom.
+      // Crisp expanding rings keep the alarm kinetic without bloom.
       if (this.reduced) {
         ctx.globalAlpha = v.stall * v.vis * 0.72;
         const s = r * 3.6;
         ctx.drawImage(this.sprites.ring(STALL_HEX, 128, 2), x - s / 2, y - s / 2, s, s);
       } else {
-        const f = (t * 0.72) % 1;
-        const s = r * (2.4 + f * 2.6);
-        ctx.globalAlpha = v.stall * v.vis * (1 - f) * 0.8;
-        ctx.drawImage(this.sprites.ring(STALL_HEX, 128, 2), x - s / 2, y - s / 2, s, s);
+        for (const off of [0, 0.5]) {
+          const f = (t * 0.72 + off) % 1;
+          const s = r * (2.4 + f * 2.6);
+          ctx.globalAlpha = v.stall * v.vis * (1 - f) * 0.55;
+          ctx.drawImage(this.sprites.ring(STALL_HEX, 128, 2), x - s / 2, y - s / 2, s, s);
+        }
       }
       // Hazard badge, top-left of the node.
       const bx = x - r * 0.78;
@@ -1825,6 +1888,128 @@ export class Wheel {
       ctx.fillRect(bx - bk * 0.09, by + bk * 0.38, bk * 0.18, bk * 0.18);
     }
     ctx.globalAlpha = 1;
+  }
+
+  /* --------------------------------------------------------- attention */
+
+  /** A check mark in dot grammar — the persistent "finished, not yet seen" tick. */
+  private static readonly ATTENTION_TICK: readonly string[] = ['...#', '#.#.', '.#..'];
+
+  /**
+   * Per-node attention in the sanctioned vocabulary: mail breathes a muted
+   * amber dotted ring (~1.5 s), failure keeps a steady dim-red ring, and a
+   * fresh finish exhales one paper-white ring then leaves a small tick.
+   * Stalled nodes are owned by drawStallRings — nothing here competes.
+   */
+  private drawAttentionMarks(ctx: CanvasRenderingContext2D, now: number): void {
+    for (const v of this.workerOrder) {
+      const sig = this.attention.get(v.id);
+      // Stalls are owned by drawStallRings — skip them here.
+      if (sig && sig.kind !== 'stalled') this.drawAttentionMark(ctx, sig, v.x, v.y, v.r, v.vis, now, v.phase);
+    }
+    for (const v of this.satelliteOrder) {
+      const sig = this.attention.get(v.id);
+      if (sig && sig.kind !== 'stalled') this.drawAttentionMark(ctx, sig, v.x, v.y, v.r, v.vis, now, v.phase);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /**
+   * One attention signal centred at (x,y) around a disc of radius r — shared
+   * by member nodes and by the collapse chip that pools them.
+   */
+  private drawAttentionMark(
+    ctx: CanvasRenderingContext2D,
+    sig: AttentionSignal,
+    x: number,
+    y: number,
+    r: number,
+    alpha: number,
+    now: number,
+    phase = 0,
+  ): void {
+    if (alpha <= 0.02) return;
+    const t = now / 1000;
+    switch (sig.kind) {
+      case 'stalled': {
+        // Chips can pool attention even though stalled members never collapse:
+        // the chip inherits the heat honestly — flat orange, smaller grammar.
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = STALL_HEX;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(x, y, r + 4, 0, TAU);
+        ctx.stroke();
+        if (!this.reduced) {
+          const f = (t * 0.72) % 1;
+          ctx.globalAlpha = alpha * (1 - f) * 0.5;
+          const s = (r + 4) * (1.5 + f * 1.6);
+          ctx.drawImage(this.sprites.ring(STALL_HEX, 128, 2), x - s / 2, y - s / 2, s, s);
+        }
+        break;
+      }
+      case 'mail': {
+        // Muted amber, slow rhythmic pulse: the agent is paused on a human.
+        const pulse = this.reduced ? 0.6 : 0.5 + 0.5 * Math.sin((t / 1.5) * TAU + phase);
+        const batch = new DotBatch(this.bs);
+        batch.arc(x, y, r + 4.5, 0, TAU, { spacing: 4.2, size: 1.9, closed: true });
+        ctx.fillStyle = STATE_HEX.waiting;
+        ctx.globalAlpha = alpha * (0.38 + 0.44 * pulse);
+        batch.fill(ctx);
+        break;
+      }
+      case 'failed': {
+        // Failure is the sanctioned muted red — steady, no pulse; a failure
+        // that stays is a fact, not a heartbeat.
+        const batch = new DotBatch(this.bs);
+        batch.arc(x, y, r + 4.5, 0, TAU, { spacing: 5.0, size: 1.6, closed: true });
+        ctx.fillStyle = REMOVED_HEX;
+        ctx.globalAlpha = alpha * 0.52;
+        batch.fill(ctx);
+        break;
+      }
+      case 'finished': {
+        // One gentle white breath on the transition, then only the tick.
+        const age = now - sig.sinceMs;
+        if (age >= 0 && age < 1900 && !this.reduced) {
+          const k = age / 1900;
+          const batch = new DotBatch(this.bs);
+          batch.arc(x, y, r + 3.5 + k * (r * 1.1 + 10), 0, TAU, { spacing: 4.6, size: 1.6, closed: true });
+          ctx.fillStyle = PAPER_HEX;
+          ctx.globalAlpha = alpha * (1 - k) * 0.55;
+          batch.fill(ctx);
+        }
+        this.drawAttentionTick(ctx, x, y, r, alpha);
+        break;
+      }
+    }
+  }
+
+  /** Small paper-white check at the node's upper-right edge until acknowledged. */
+  private drawAttentionTick(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, alpha: number): void {
+    const pattern = Wheel.ATTENTION_TICK;
+    const unit = clamp(r * 0.17, 1.6, 2.8);
+    const cols = pattern[0]!.length;
+    const rows = pattern.length;
+    const width = (cols - 1) * unit;
+    const height = (rows - 1) * unit;
+    const bx = x + r * 0.74;
+    const by = y - r * 0.74;
+    ctx.globalAlpha = alpha * 0.88;
+    ctx.fillStyle = '#0e0f10';
+    ctx.beginPath();
+    ctx.roundRect(bx - width / 2 - unit, by - height / 2 - unit, width + unit * 2, height + unit * 2, 2);
+    ctx.fill();
+    const batch = new DotBatch(this.bs);
+    for (let yy = 0; yy < rows; yy++) {
+      const row = pattern[yy]!;
+      for (let xx = 0; xx < cols; xx++) {
+        if (row[xx] === '#') batch.dot(bx - width / 2 + xx * unit, by - height / 2 + yy * unit, unit * 0.78);
+      }
+    }
+    ctx.fillStyle = PAPER_HEX;
+    ctx.globalAlpha = alpha * 0.85;
+    batch.fill(ctx);
   }
 
   /* --------------------------------------------------------------- labels */

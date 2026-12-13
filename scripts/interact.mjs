@@ -502,6 +502,42 @@ throw new Error(`no debug target — chrome may have failed to start (exit=${chr
     check('music strip grip drag', Math.abs(ha.x - hb.x) > 60 || Math.abs(ha.y - hb.y) > 30, `host ${Math.round(hb.x)},${Math.round(hb.y)} -> ${Math.round(ha.x)},${Math.round(ha.y)}`);
   }
 
+  // --- 12. attention director: counter + N key fly-to --------------------
+  // Stress mode always keeps at least one stall alive, so attention >= 1.
+  const attnList = JSON.parse(await evalJs('JSON.stringify(window.__ovAttention ? window.__ovAttention() : [])'));
+  check('attention itinerary non-empty', attnList.length >= 1, `attention=${attnList.length} kinds=${attnList.map((a) => a.kind).join(',')}`);
+  const stat = await evalJs(
+    `(() => { const el = document.querySelector('[data-stat="attention"]'); return el ? { hidden: el.hidden, num: el.querySelector('.num').textContent, top: el.dataset.top } : null; })()`,
+  );
+  check(
+    'needs you counter visible',
+    stat !== null && stat.hidden === false && Number(stat.num) === attnList.length,
+    `stat=${JSON.stringify(stat)}`,
+  );
+  const topId = attnList[0]?.id;
+  await evalJs(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n' }))`);
+  await sleep(1400);
+  const selAfterN = await evalJs('window.__ovSelected()');
+  check('n key selects loudest attention node', selAfterN === topId, `selected=${selAfterN} expected=${topId}`);
+  // The camera glides the node to canvas centre.
+  const centred = await evalJs(
+    `(() => {
+      const rect = document.querySelector('.wheel-canvas').getBoundingClientRect();
+      const n = window.__ovNodePos().find((x) => x.id === ${JSON.stringify(topId)});
+      return n ? Math.hypot(n.x - rect.width / 2, n.y - rect.height / 2) : null;
+    })()`,
+  );
+  check('n key flies node to centre', centred !== null && centred < 110, `dist=${centred === null ? 'node not hit-testable' : centred.toFixed(0)}px`);
+  // Selecting acknowledged the node — a stalled node stays (truth), other
+  // kinds leave the itinerary.
+  const attnAfter = JSON.parse(await evalJs('JSON.stringify(window.__ovAttention())'));
+  const topStill = attnAfter.find((a) => a.id === topId);
+  check(
+    'select acknowledges attention',
+    topId === undefined || (attnList[0].kind === 'stalled' ? topStill !== undefined : topStill === undefined),
+    `kind=${attnList[0]?.kind} still=${JSON.stringify(topStill ?? null)}`,
+  );
+
   const fps = await evalJs('JSON.stringify(window.__ovFps ? window.__ovFps.stats() : null)');
   console.log('fps:', fps ?? 'n/a');
 } finally {

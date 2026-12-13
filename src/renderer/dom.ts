@@ -13,6 +13,8 @@ export interface StageRefs {
   colRight: HTMLElement;
   wheelSub: HTMLElement;
   stats: Record<'running' | 'open' | 'done' | 'failed' | 'mpm' | 'ram' | 'spend', { value: HTMLElement; sub: HTMLElement; root: HTMLElement }>;
+  /** The "needs you" counter — absent entirely while nothing asks. */
+  attention: { root: HTMLElement; value: HTMLElement; sub: HTMLElement };
   ramBar: HTMLElement;
   verdict: HTMLElement;
   verdictWord: HTMLElement;
@@ -96,6 +98,7 @@ export function buildStage(root: HTMLElement): StageRefs {
       ${STAT_DEFS.map(
         (s) => `<div class="stat" data-stat="${s.key}" data-tone="${s.tone}"${s.extra ?? ''}><dt class="stat-l">${s.label}</dt><dd class="stat-v"><span class="num">n/a</span></dd><dd class="stat-sub"></dd></div>`,
       ).join('')}
+      <div class="stat stat-attention" data-stat="attention" data-tone="attention" data-top="none" hidden><dt class="stat-l">Needs you</dt><dd class="stat-v"><span class="num">0</span></dd><dd class="stat-sub"></dd></div>
     </dl>
     <div class="ram-bar" aria-hidden="true"><i></i></div>
   </section>
@@ -179,6 +182,7 @@ export function buildStage(root: HTMLElement): StageRefs {
     colRight: q('.col-right'),
     wheelSub: q('[data-wheel-sub]'),
     stats,
+    attention: { root: q('[data-stat="attention"]'), value: q('[data-stat="attention"] .num'), sub: q('[data-stat="attention"] .stat-sub') },
     ramBar: q('.ram-bar i'),
     verdict: q('.verdict'),
     verdictWord: q('.verdict-word'),

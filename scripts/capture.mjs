@@ -66,7 +66,17 @@ try {
     await sleep(waitMs);
   }
 
-  const clip = process.env.CAP_CLIP ? JSON.parse(process.env.CAP_CLIP) : null;
+  if (process.env.CAP_TAIL) {
+    const t = await send('Runtime.evaluate', { expression: process.env.CAP_TAIL, returnByValue: true });
+    console.log('tail:', JSON.stringify(t.result?.value ?? t));
+  }
+
+  let clip = process.env.CAP_CLIP ? { scale: 1, ...JSON.parse(process.env.CAP_CLIP) } : null;
+  if (process.env.CAP_CLIP_EXPR) {
+    const c = await send('Runtime.evaluate', { expression: process.env.CAP_CLIP_EXPR, returnByValue: true });
+    if (c.result?.value) clip = { scale: 1, ...c.result.value };
+    console.log('clip:', JSON.stringify(clip));
+  }
   const shot = await send('Page.captureScreenshot', clip ? { format: 'png', clip } : { format: 'png' });
   writeFileSync(out, Buffer.from(shot.data, 'base64'));
 

@@ -376,6 +376,11 @@ ol,ul { list-style: none; }
 .stat[data-tone="done"] { --c: var(--done); }
 .stat[data-tone="failed"] { --c: var(--failed); }
 .stat[data-tone="failed"][data-zero="1"] { --c: var(--faint); }
+/* The attention counter borrows the loudest live signal's hue; absent at zero. */
+.stat-attention[hidden] { display: none; }
+.stat-attention[data-top="stalled"] { --c: var(--stall); }
+.stat-attention[data-top="failed"] { --c: var(--failed); }
+.stat-attention[data-top="mail"] { --c: var(--waiting); }
 .stat-l { font-size: var(--fs-body); color: var(--dim); }
 .stat-v { line-height: 1; min-height: 39px; display: flex; align-items: center; }
 /* Counts are dot-matrix sprites — the same LED grammar as the mode badge and
