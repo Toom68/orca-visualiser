@@ -5,6 +5,16 @@ import { mono, ui } from './fonts';
 import { ADDED_HEX, DIM_HEX, FAINT_HEX, PAPER_HEX, REMOVED_HEX, STALL_HEX, STATE_HEX, TOOL_HEX } from './palette';
 import { formatLines, modelLabel, monogram, taskLabel, truncate } from './format';
 import { layoutRings } from './constellation';
+import {
+  RIPPLE_DURATION_MS,
+  RIPPLE_MAX_TOTAL,
+  RIPPLE_SPREAD_PX,
+  breathSpec,
+  driftGate,
+  driftSpeed,
+  rippleSlotOpen,
+  rippleWorthy,
+} from './motion';
 import { densityForState, visibilityForState } from './state-visuals';
 import { SpriteCache, type TextSprite } from './sprites';
 import { Camera, hitTestNode } from './camera';
@@ -126,6 +136,13 @@ interface Spark {
   max: number;
   color: string;
   size: number;
+}
+
+/** One expanding hairline shockwave from a node's edge — "something happened here". */
+interface Ripple {
+  active: boolean;
+  nodeId: string;
+  t0: number;
 }
 
 interface LabelItem {
@@ -250,6 +267,11 @@ export class Wheel {
 
   private rotC = 0;
   private time = 0;
+  /** Wall-clock ms of the current frame — `updatedAtMs` ages are measured against it. */
+  private wallNow = 0;
+  /** performance.now() of the last camera-affecting input; ambient drift waits on it. */
+  private lastInputMs = 0;
+  private driftEnabled = true;
   /** Semantic-zoom gates for the current eased zoom, refreshed in update(). */
   private gateMember = 1;
   private gateLabel = 1;
@@ -277,6 +299,7 @@ export class Wheel {
 
   private pulses: Pulse[] = [];
   private sparks: Spark[] = [];
+  private ripples: Ripple[] = [];
   private rects = new Float32Array(MAX_RECTS * 4);
   private rectCount = 0;
   private scratch = { x: 0, y: 0 };
@@ -325,10 +348,29 @@ export class Wheel {
     for (let i = 0; i < MAX_SPARKS; i++) {
       this.sparks.push({ active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, max: 1, color: '#fff', size: 8 });
     }
+    for (let i = 0; i < RIPPLE_MAX_TOTAL; i++) {
+      this.ripples.push({ active: false, nodeId: '', t0: 0 });
+    }
+    this.lastInputMs = performance.now();
   }
 
   setReducedMotion(v: boolean): void {
     this.reduced = v;
+  }
+
+  /**
+   * Ambient drift off while a harness drives the wheel — pointer-position
+   * checks are authored against still geometry, and an idle sky would move
+   * the targets under the cursor. The interact script calls this via the
+   * dev-only __ovWheel seam; nothing else needs it.
+   */
+  setAmbientDrift(on: boolean): void {
+    this.driftEnabled = on;
+  }
+
+  /** Any camera input makes the drift yield instantly — it waits, never fights. */
+  private noteInput(): void {
+    this.lastInputMs = performance.now();
   }
 
   getStats(): { workers: number; agents: number; branches: number } {
@@ -369,6 +411,7 @@ export class Wheel {
 
   private onPointerDown = (e: PointerEvent): void => {
     if (e.button !== 0) return;
+    this.noteInput();
     const p = this.pointerPos(e);
     this.pDown = true;
     this.pMoved = false;
@@ -393,6 +436,7 @@ export class Wheel {
 
   private onPointerMove = (e: PointerEvent): void => {
     if (!this.pDown || e.pointerId !== this.pId) return;
+    this.noteInput();
     const p = this.pointerPos(e);
     if (!this.pMoved && Math.hypot(p.x - this.pX0, p.y - this.pY0) > 4) this.pMoved = true;
     const now = performance.now();
@@ -435,6 +479,7 @@ export class Wheel {
 
   private onWheel = (e: WheelEvent): void => {
     e.preventDefault();
+    this.noteInput();
     const p = this.pointerPos(e);
     this.camera.zoomBy(-e.deltaY / 120, p.x, p.y);
   };
@@ -459,6 +504,7 @@ export class Wheel {
 
   /** Return the camera to its default detent, centred, unrotated. */
   resetView(): void {
+    this.noteInput();
     this.camera.reset();
   }
 
@@ -474,6 +520,13 @@ export class Wheel {
     for (const v of this.workers.values()) if (v.vis > 0.3) out.push({ id: v.id, x: v.x, y: v.y, r: v.r });
     for (const v of this.satellites.values()) if (v.vis > 0.3) out.push({ id: v.id, x: v.x, y: v.y, r: v.r });
     return out;
+  }
+
+  /** Live ripple count — capture/test seam for timing a mid-flight shot. */
+  rippleCount(): number {
+    let n = 0;
+    for (const r of this.ripples) if (r.active) n++;
+    return n;
   }
 
   /** Rings + their chips in canvas CSS px — filter and density test seam. */
@@ -520,6 +573,8 @@ export class Wheel {
     this.camera.reset();
     for (const p of this.pulses) p.active = false;
     for (const s of this.sparks) s.active = false;
+    for (const r of this.ripples) r.active = false;
+    this.lastInputMs = performance.now();
   }
 
   resize(cssW: number, cssH: number, backingW: number, backingH: number, insetL: number, insetR: number): void {
@@ -729,6 +784,9 @@ export class Wheel {
           v.to = data.state;
           v.mix = 0;
           v.flash = Math.max(v.flash, 0.9);
+          // State-transition ripples fire here — the sync knows the landing
+          // state, while the event stream only knows that it changed.
+          if (rippleWorthy('state_changed', data.state) && !v.filteredOut) this.spawnRipple(v.id, performance.now());
         }
         const labelChanged = v.data.model !== data.model || v.data.title !== data.title || v.data.currentTaskTitle !== data.currentTaskTitle || v.data.stall?.detail !== data.stall?.detail || v.data.project !== data.project;
         v.data = data;
@@ -896,6 +954,11 @@ export class Wheel {
         case 'commit':
           this.onCommit(ev, now + delay);
           break;
+        case 'agent_stopped': {
+          const v = ev.agentId ? this.workers.get(ev.agentId) ?? this.satellites.get(ev.agentId) : undefined;
+          if (v) this.spawnRipple(v.id, now + delay);
+          break;
+        }
         case 'agent_started':
         case 'task_started':
         case 'stall_detected':
@@ -904,7 +967,13 @@ export class Wheel {
         case 'report':
         case 'state_changed': {
           const v = ev.agentId ? this.workers.get(ev.agentId) ?? this.satellites.get(ev.agentId) : undefined;
-          if (v) v.flash = Math.max(v.flash, ev.type === 'stall_detected' ? 1 : 0.8);
+          if (v) {
+            v.flash = Math.max(v.flash, ev.type === 'stall_detected' ? 1 : 0.8);
+            // Discrete events ripple on arrival; state_changed is handled by
+            // the node sync above, which is the only place the new state is
+            // already known (events arrive before the snapshot does).
+            if (ev.type !== 'state_changed' && rippleWorthy(ev.type, null)) this.spawnRipple(v.id, now + delay);
+          }
           break;
         }
         default:
@@ -975,6 +1044,23 @@ export class Wheel {
     slot.person = person;
   }
 
+  private spawnRipple(nodeId: string, at: number): void {
+    if (this.reduced) return;
+    let forNode = 0;
+    let total = 0;
+    for (const r of this.ripples) {
+      if (!r.active) continue;
+      total++;
+      if (r.nodeId === nodeId) forNode++;
+    }
+    if (!rippleSlotOpen(forNode, total)) return;
+    const slot = this.ripples.find((r) => !r.active);
+    if (!slot) return;
+    slot.active = true;
+    slot.nodeId = nodeId;
+    slot.t0 = at;
+  }
+
   private spawnSparks(id: string, kind: keyof typeof TOOL_HEX): void {
     const v = this.workers.get(id) ?? this.satellites.get(id);
     if (!v || v.filteredOut) return;
@@ -1022,13 +1108,19 @@ export class Wheel {
     this.placeLabels();
     this.drawPulses(ctx, timeMs);
     this.drawSparks(ctx, dt);
+    this.drawRipples(ctx, timeMs);
     this.drawLabels(ctx, dt);
     this.drawStallRings(ctx, timeMs);
   }
 
   private update(dt: number, t: number): void {
     this.camera.update(dt, this.reduced);
+    // Ambient drift: untouched for a minute and the sky begins a slow orbital
+    // wander; the first input drops the gate to zero mid-frame, no fight.
+    const drift = this.driftEnabled && !this.reduced ? driftGate(t, this.lastInputMs) * driftSpeed(this.camera.zoomC) : 0;
+    if (drift > 0) this.camera.rot += drift * dt;
     this.rotC = this.camera.rot;
+    this.wallNow = Date.now();
     const z = this.camera.zoomC;
     const ox = this.camera.ox;
     const oy = this.camera.oy;
@@ -1402,9 +1494,20 @@ export class Wheel {
         const drawR = r * residueScale;
         const scanActive = !this.reduced && hdim >= 1 && (v.to === 'working' || v.to === 'waiting') && drawR > 5;
         const scanPhase = scanActive ? ((((this.time / 1000) / (v.to === 'working' ? 2.35 : 3.8)) + v.phase / TAU) % 1 + 1) % 1 : undefined;
-        const disc = this.sprites.halftoneDisc(drawR, v.density * (0.55 + 0.45 * hdim), PAPER_HEX);
+        // Activity breath: the print swells with the rhythm of the node's work
+        // — a small brightness + density modulation around the state's resting
+        // print. Stillness (idle/done/parked, and stalled nodes) earns nothing.
+        const spec = breathSpec(v.data, this.wallNow, this.reduced);
+        let breathAlpha = 1;
+        let breathDensity = 0;
+        if (spec) {
+          const swell = Math.sin(TAU * (this.time / spec.periodMs) + v.phase);
+          breathAlpha = 1 + swell * spec.amp;
+          breathDensity = swell * spec.amp * 0.6;
+        }
+        const disc = this.sprites.halftoneDisc(drawR, clamp(v.density * (0.55 + 0.45 * hdim) + breathDensity, 0, 1), PAPER_HEX);
         const vis = visibilityForState(v.to);
-        ctx.globalAlpha = v.vis * dim * hdim * Math.min(1, vis + v.flash * 0.32);
+        ctx.globalAlpha = v.vis * dim * hdim * Math.min(1, vis + v.flash * 0.32) * breathAlpha;
         ctx.drawImage(disc.canvas, x - disc.w / 2, y - disc.h / 2, disc.w, disc.h);
         if (scanActive && scanPhase !== undefined) {
           const scan = this.sprites.scanlineDisc(drawR, scanPhase, v.to === 'waiting');
@@ -1715,6 +1818,39 @@ export class Wheel {
       const sz = Math.max(2, s.size * 0.22 * (0.6 + 0.4 * f));
       ctx.fillStyle = s.color;
       ctx.fillRect(s.x - sz / 2, s.y - sz / 2, sz, sz);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /**
+   * Event ripples: one monochrome hairline rides outward from the node that
+   * changed, expanding fast at first and fading as it grows, then dies. It
+   * follows its node each frame, so a ripple stays honest even while the
+   * agent it belongs to is easing into a new slot or sinking away.
+   */
+  private drawRipples(ctx: CanvasRenderingContext2D, now: number): void {
+    if (this.reduced) return;
+    ctx.strokeStyle = PAPER_HEX;
+    ctx.lineWidth = Math.max(0.8, 1 / this.bs);
+    for (const r of this.ripples) {
+      if (!r.active) continue;
+      const f = (now - r.t0) / RIPPLE_DURATION_MS;
+      if (f >= 1) {
+        r.active = false;
+        continue;
+      }
+      if (f < 0) continue;
+      const v = this.workers.get(r.nodeId) ?? this.satellites.get(r.nodeId);
+      if (!v || v.filteredOut || v.vis <= 0.03) {
+        r.active = false;
+        continue;
+      }
+      const e = easeOutCubic(f);
+      const rad = v.r + 3 + e * RIPPLE_SPREAD_PX;
+      ctx.globalAlpha = (1 - f) * 0.55 * v.vis;
+      ctx.beginPath();
+      ctx.arc(v.x, v.y, rad, 0, TAU);
+      ctx.stroke();
     }
     ctx.globalAlpha = 1;
   }

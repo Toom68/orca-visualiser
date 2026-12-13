@@ -104,6 +104,10 @@ try {
     if (nodes) break;
   }
   if (!nodes) throw new Error('app never exposed nodes — dev seams missing?');
+  // Ambient drift moves the sky after 60 idle seconds; the checks below aim
+  // the pointer at fetched node positions, so the harness takes authority —
+  // drift stays off for the whole run (dev-only seam, no-op elsewhere).
+  await evalJs('window.__ovWheel && window.__ovWheel.setAmbientDrift(false)');
   let { rect } = nodes;
   // Positions move every frame (rotation, ease-in) — always re-fetch before
   // aiming a pointer at a node.

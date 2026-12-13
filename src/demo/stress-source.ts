@@ -619,6 +619,9 @@ export function createStressSource(opts: StressOptions = {}): VizSource {
         if (rng() < toolRate && n.tools) {
           const kind = pick(['edit', 'edit', 'exec', 'search', 'other'] as const);
           n.tools[kind] += 1;
+          // Live mode reads lastOutputAt here — tool output IS the work, so the
+          // sim's freshness signal moves with it (the breath reads this clock).
+          n.updatedAtMs = now;
           if (n.tokens) {
             n.tokens.input += Math.floor(between(500, 6000));
             n.tokens.output += Math.floor(between(50, 900));
