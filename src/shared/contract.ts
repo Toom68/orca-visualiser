@@ -511,7 +511,14 @@ export type LifecycleRequest =
   | { op: 'resume'; worktreePath: string; sessionId: string }
   | { op: 'notifyParked'; runId: string; agent: string; dispatchId?: string }
   /** Ask the Orca window that owns `terminal` to show its tab. `environment` is the paired server id/name ('local' for this machine). */
-  | { op: 'focus'; terminal: string; environment?: string };
+  | { op: 'focus'; terminal: string; environment?: string }
+  /**
+   * Talk-back: mail the agent through the honest channel. `target` is a
+   * `dispatch:`/`run:`/`bot:` address resolved frontend-side; the bridge
+   * re-validates prefix and id shape before anything spawns. `environment`
+   * is the paired server id/name ('local' for this machine).
+   */
+  | { op: 'message'; target: string; subject: string; body: string; environment?: string };
 
 export interface LifecycleResult {
   ok: boolean;

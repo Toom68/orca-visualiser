@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentNode, LifecycleRequest, VizState } from './shared/contract';
-import { LifecycleLedger, parkAgent, parkPrompt, resumeAgent } from './lifecycle';
+import { LifecycleLedger, parkAgent, parkPrompt, resumeAgent, sendTalkback, talkbackAddress } from './lifecycle';
 
 const node = (over: Partial<AgentNode>): AgentNode =>
   ({
@@ -241,5 +241,147 @@ describe('ledger overlay', () => {
     const view = ledger.viewFor(state([node({})]), 'w:term_aaa');
     expect(view.enabled).toBe(false);
     expect(view.canPark).toBe(false);
+  });
+});
+
+describe('talkbackAddress', () => {
+  it('prefers the dispatch id, falls back to the run mailbox', () => {
+    expect(talkbackAddress(node({}), 'run_0123456789ab')).toEqual({
+      target: 'dispatch:ctx_0123456789ab',
+      environment: 'local',
+    });
+    expect(talkbackAddress(node({ dispatchIds: [] }), 'run_0123456789ab')).toEqual({
+      target: 'run:run_0123456789ab',
+      environment: 'local',
+    });
+  });
+
+  it('scopes remote nodes to their paired environment', () => {
+    expect(talkbackAddress(node({ hostId: 'env-upstairs' }), 'run_x')).toEqual({
+      target: 'dispatch:ctx_0123456789ab',
+      environment: 'env-upstairs',
+    });
+  });
+
+  it('gives satellites and run-less nodes no channel', () => {
+    const satellite = node({ id: 'a:sess', role: 'agent', dispatchIds: [] });
+    expect(talkbackAddress(satellite, 'run_0123456789ab')).toBeNull();
+    expect(talkbackAddress(node({ dispatchIds: [] }), null)).toBeNull();
+  });
+});
+
+describe('sendTalkback', () => {
+  it('mails the resolved dispatch through the message op', async () => {
+    const ledger = new LifecycleLedger();
+    ledger.enabled = true;
+    const { requests, bridge } = calls();
+    const outcome = await sendTalkback({
+      ledger,
+      lifecycle: bridge,
+      node: node({}),
+      runId: 'run_0123456789ab',
+      subject: 'status check',
+      body: 'one line please',
+    });
+    expect(outcome).toBe('sent');
+    expect(requests[0]).toEqual({
+      op: 'message',
+      target: 'dispatch:ctx_0123456789ab',
+      subject: 'status check',
+      body: 'one line please',
+    });
+    expect(ledger.sendState('w:term_aaa')?.result).toBe('sent');
+  });
+
+  it('passes the environment for remote nodes only', async () => {
+    const ledger = new LifecycleLedger();
+    const { requests, bridge } = calls();
+    await sendTalkback({
+      ledger,
+      lifecycle: bridge,
+      node: node({ hostId: 'env-upstairs' }),
+      runId: null,
+      subject: 's',
+      body: 'b',
+    });
+    expect(requests[0]).toMatchObject({ op: 'message', environment: 'env-upstairs' });
+  });
+
+  it('never sends for a node with no channel or empty text', async () => {
+    const ledger = new LifecycleLedger();
+    const { requests, bridge } = calls();
+    const satellite = node({ id: 'a:sess', role: 'agent', dispatchIds: [] });
+    expect(await sendTalkback({ ledger, lifecycle: bridge, node: satellite, runId: 'run_x', subject: 's', body: 'b' })).toBe('skipped');
+    expect(await sendTalkback({ ledger, lifecycle: bridge, node: node({}), runId: null, subject: 's', body: '   ' })).toBe('skipped');
+    expect(requests).toHaveLength(0);
+  });
+
+  it('records failure honestly and skips a second in-flight send', async () => {
+    const ledger = new LifecycleLedger();
+    const outcome = await sendTalkback({
+      ledger,
+      lifecycle: async () => bridgeFail,
+      node: node({}),
+      runId: null,
+      subject: 's',
+      body: 'b',
+    });
+    expect(outcome).toBe('failed');
+    expect(ledger.sendState('w:term_aaa')).toMatchObject({ sending: false, result: 'failed', error: 'nope' });
+
+    ledger.setSend('w:term_aaa', { sending: true });
+    const { requests, bridge } = calls();
+    expect(await sendTalkback({ ledger, lifecycle: bridge, node: node({}), runId: null, subject: 's', body: 'b' })).toBe('skipped');
+    expect(requests).toHaveLength(0);
+  });
+});
+
+describe('talkback view', () => {
+  const liveLedger = () => {
+    const ledger = new LifecycleLedger();
+    ledger.enabled = true;
+    ledger.talkback = true;
+    return ledger;
+  };
+
+  it('exposes the resolved target for a live worker', () => {
+    const ledger = liveLedger();
+    const view = ledger.viewFor(state([node({})]), 'w:term_aaa').talkback;
+    expect(view.visible).toBe(true);
+    expect(view.disabledReason).toBeNull();
+    expect(view.target).toBe('dispatch:ctx_0123456789ab');
+  });
+
+  it('is honestly disabled for a satellite with no channel', () => {
+    const ledger = liveLedger();
+    const sat = node({ id: 'a:sess', role: 'agent', dispatchIds: [] });
+    const view = ledger.viewFor(state([sat]), 'a:sess').talkback;
+    expect(view.visible).toBe(true);
+    expect(view.disabledReason).toContain('no orchestration channel');
+    expect(view.target).toBeNull();
+  });
+
+  it('reaches the coordinator through the run mailbox', () => {
+    const ledger = liveLedger();
+    const coord = node({ id: 'c:coord', role: 'coordinator', dispatchIds: [] });
+    const s = state([]);
+    (s as { coordinator: AgentNode | null }).coordinator = coord;
+    const view = ledger.viewFor(s, 'c:coord').talkback;
+    expect(view.target).toBe('run:run_0123456789ab');
+  });
+
+  it('renders disabled in fixture modes, hidden without the surface', () => {
+    const ledger = new LifecycleLedger();
+    ledger.talkback = true;
+    const demo = state([node({})]);
+    (demo as { mode: string }).mode = 'demo';
+    const view = ledger.viewFor(demo, 'w:term_aaa').talkback;
+    expect(view.visible).toBe(true);
+    expect(view.disabledReason).toContain('no live channels');
+    expect(view.target).toBeNull();
+
+    const noSurface = new LifecycleLedger();
+    expect(noSurface.viewFor(demo, 'w:term_aaa').talkback.visible).toBe(false);
+    expect(noSurface.viewFor(state([node({})]), null).talkback.visible).toBe(false);
   });
 });

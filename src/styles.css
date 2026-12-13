@@ -737,6 +737,7 @@ ol,ul { list-style: none; }
   padding: 0.4rem 0.75rem 0.55rem;
   border-top: 1px solid var(--line);
 }
+.shell-actions[hidden] { display: none; }
 .shell-act {
   appearance: none;
   background: transparent;
@@ -762,6 +763,52 @@ ol,ul { list-style: none; }
 }
 .shell-ghosts { margin-left: auto; flex: none; }
 .shell-act-note + .shell-ghosts { margin-left: 0; }
+
+/* Talk-back: the cockpit line — dot-matrix prompt, mono input, one nudge. */
+.shell-talk {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.75rem 0.5rem;
+  border-top: 1px solid var(--line);
+}
+.shell-talk[hidden] { display: none; }
+.shell-actions[hidden] + .shell-talk { border-top: 0; }
+.shell-talk-prompt {
+  flex: none;
+  display: flex;
+  align-items: center;
+  min-width: 0.6rem;
+}
+.shell-talk-input {
+  flex: 1;
+  min-width: 0;
+  appearance: none;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  padding: 0.18rem 0.5rem;
+}
+.shell-talk-input::placeholder { color: var(--faint); }
+.shell-talk-input:hover:not(:disabled),
+.shell-talk-input:focus:not(:disabled) { border-color: rgba(230,228,223,0.32); }
+.shell-talk-input:focus { outline: none; }
+.shell-talk-input:disabled { opacity: 0.45; }
+.shell-nudge { flex: none; }
+.shell-talk-note {
+  flex: none;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--faint);
+}
 
 /* ------------------------------------------------------------- confirm */
 .confirm-backdrop {

@@ -60,6 +60,8 @@ export interface Renderer {
   onAgentFocus: ((id: string) => void) | null;
   /** Lifecycle button / ghost-toggle presses are reported outward; the app owns the write path. */
   onLifecycleAction: ((action: LifecycleAction) => void) | null;
+  /** Talk-back Enter/nudge presses; resolves true when the send landed. */
+  onTalkback: ((send: { kind: 'message' | 'nudge'; body: string }) => Promise<boolean>) | null;
   /** Programmatic select — same path as a click. */
   selectAgent(id: string | null): void;
   /** One-shot ring pulse on a node, paired with a spoken announcement. */
@@ -512,6 +514,7 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
     onAgentSelect: null,
     onAgentFocus: null,
     onLifecycleAction: null,
+    onTalkback: null,
     selectAgent(id) {
       select(id);
     },
@@ -527,6 +530,7 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
     },
     setLifecycleView(view) {
       shell.setLifecycle(view);
+      shell.setTalkback(view.talkback);
     },
     agentIds() {
       if (!latest) return [];
@@ -634,6 +638,7 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
       api.onLifecycleAction?.({ kind, agentId: selected });
     }
   };
+  shell.onTalk = (kind, text) => api.onTalkback?.({ kind, body: text }) ?? Promise.resolve(false);
 
   return api;
 }

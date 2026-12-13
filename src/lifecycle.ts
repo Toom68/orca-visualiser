@@ -22,6 +22,34 @@ export type LifecycleAction =
   | { kind: 'dismiss'; agentId: string }
   | { kind: 'toggleGhosts' };
 
+/**
+ * The talk-back input's view: where a message will land, or the honest
+ * reason it can't. Rendered for a selected node whenever the build ships a
+ * talk-back surface (live app only — the embed never gets one).
+ */
+export interface TalkbackView {
+  visible: boolean;
+  /** Resolved orca address (dispatch:/run:), null when no channel exists. */
+  target: string | null;
+  /** Environment the send runs against: 'local' or a paired env id. */
+  environment: string | null;
+  /** Honest reason the input is disabled; null while sendable. */
+  disabledReason: string | null;
+  sending: boolean;
+  lastResult: 'sent' | 'failed' | null;
+  lastError: string | null;
+}
+
+const DISABLED_TALKBACK: TalkbackView = {
+  visible: false,
+  target: null,
+  environment: null,
+  disabledReason: null,
+  sending: false,
+  lastResult: null,
+  lastError: null,
+};
+
 export interface LifecycleView {
   /** Lifecycle control only exists in live mode with a native bridge. */
   enabled: boolean;
@@ -38,6 +66,7 @@ export interface LifecycleView {
   notifyError: string | null;
   hiddenCount: number;
   showHidden: boolean;
+  talkback: TalkbackView;
 }
 
 const DISABLED_VIEW: LifecycleView = {
@@ -54,7 +83,32 @@ const DISABLED_VIEW: LifecycleView = {
   notifyError: null,
   hiddenCount: 0,
   showHidden: false,
+  talkback: DISABLED_TALKBACK,
 };
+
+/** The canned quick-nudge: one gesture, instrument-voiced. */
+export const NUDGE_SUBJECT = 'status check';
+export const NUDGE_BODY = 'One-line status, please — what are you working on, and is anything blocked?';
+
+export interface TalkbackAddress {
+  target: string;
+  environment: string;
+}
+
+/**
+ * Where a typed message lands. The most specific address wins — the node's
+ * own dispatch — and a run-scoped node (worker or the run's coordinator)
+ * falls back to the run's mailbox, which is the coordinator's honest
+ * channel. A satellite with no dispatch id has no channel at all: callers
+ * show the input disabled rather than fake-sending.
+ */
+export function talkbackAddress(node: AgentNode, runId: string | null): TalkbackAddress | null {
+  const environment = node.hostId && node.hostId !== 'local' ? node.hostId : 'local';
+  const dispatch = node.dispatchIds[0];
+  if (dispatch) return { target: `dispatch:${dispatch}`, environment };
+  if (runId && node.role !== 'agent') return { target: `run:${runId}`, environment };
+  return null;
+}
 
 /**
  * Per-run record of agents the user parked or dismissed. Memory only — dismiss
@@ -67,11 +121,14 @@ const DISABLED_VIEW: LifecycleView = {
  */
 export class LifecycleLedger {
   enabled = false;
+  /** Set by the app: the embed build gets no talk-back surface at all. */
+  talkback = false;
   showHidden = false;
   private parked = new Map<string, ParkedAgent>();
   private dismissed = new Set<string>();
   private busy = false;
   private lastError: { agentId: string; message: string } | null = null;
+  private sends = new Map<string, { sending: boolean; result: 'sent' | 'failed' | null; error: string | null }>();
 
   entry(agentId: string): ParkedAgent | undefined {
     return this.parked.get(agentId);
@@ -129,6 +186,15 @@ export class LifecycleLedger {
 
   setShowHidden(show: boolean): void {
     this.showHidden = show;
+  }
+
+  setSend(agentId: string, patch: { sending?: boolean; result?: 'sent' | 'failed' | null; error?: string | null }): void {
+    const cur = this.sends.get(agentId) ?? { sending: false, result: null, error: null };
+    this.sends.set(agentId, { ...cur, ...patch });
+  }
+
+  sendState(agentId: string): { sending: boolean; result: 'sent' | 'failed' | null; error: string | null } | undefined {
+    return this.sends.get(agentId);
   }
 
   parkedCount(): number {
@@ -189,9 +255,42 @@ export class LifecycleLedger {
     };
   }
 
+  /**
+   * What the talk-back input shows for the selected node. Computed even when
+   * lifecycle is disabled: the input renders in every mode that has the
+   * surface, honestly disabled with the reason it can't send.
+   */
+  private talkbackViewFor(state: VizState | null, agentId: string | null): TalkbackView {
+    if (!this.talkback || !state || !agentId) return DISABLED_TALKBACK;
+    const node = state.agents.find((a) => a.id === agentId) ?? (state.coordinator?.id === agentId ? state.coordinator : null);
+    if (!node) return DISABLED_TALKBACK;
+    const send = this.sends.get(agentId);
+    const base = {
+      visible: true,
+      sending: send?.sending ?? false,
+      lastResult: send?.result ?? null,
+      lastError: send?.error ?? null,
+    };
+    if (!this.enabled) {
+      const reason = state.mode === 'live' ? 'no Orca bridge — talk-back needs the desktop app' : `${state.mode} data — no live channels`;
+      return { ...base, target: null, environment: null, disabledReason: reason };
+    }
+    const address = talkbackAddress(node, state.run?.id ?? null);
+    if (!address) {
+      return {
+        ...base,
+        target: null,
+        environment: null,
+        disabledReason: "no orchestration channel — this terminal isn't a managed agent",
+      };
+    }
+    return { ...base, target: address.target, environment: address.environment, disabledReason: null };
+  }
+
   /** What the shell panel shows for the currently selected node. */
   viewFor(state: VizState | null, agentId: string | null): LifecycleView {
-    if (!this.enabled) return DISABLED_VIEW;
+    const talkback = this.talkbackViewFor(state, agentId);
+    if (!this.enabled) return { ...DISABLED_VIEW, talkback };
     const node = agentId && state ? state.agents.find((a) => a.id === agentId) ?? null : null;
     const entry = agentId ? this.parked.get(agentId) : undefined;
     const hidden = this.hiddenCount();
@@ -201,6 +300,7 @@ export class LifecycleLedger {
       busy: this.busy,
       hiddenCount: hidden,
       showHidden: this.showHidden,
+      talkback,
     };
     if (entry) {
       const resumable = Boolean(entry.sessionId && entry.worktreePath);
@@ -333,6 +433,54 @@ export async function resumeAgent(deps: ResumeDeps): Promise<LifecycleOutcome> {
     return 'failed';
   } finally {
     ledger.setBusy(false);
+    deps.onChange?.();
+  }
+}
+
+export type TalkbackOutcome = 'sent' | 'failed' | 'skipped';
+
+export interface TalkbackDeps {
+  ledger: LifecycleLedger;
+  lifecycle: LifecycleBridge;
+  node: AgentNode;
+  runId: string | null;
+  subject: string;
+  body: string;
+  onChange?: () => void;
+}
+
+/**
+ * Talk-back: mail the selected agent through the orchestration channel.
+ * Unlike park this takes no confirm — the write is a message, not a state
+ * change — but it shares the discipline: address resolved from real node
+ * data, no send while one is in flight, empty text never sends.
+ */
+export async function sendTalkback(deps: TalkbackDeps): Promise<TalkbackOutcome> {
+  const { ledger, lifecycle, node } = deps;
+  const address = talkbackAddress(node, deps.runId);
+  const subject = deps.subject.trim();
+  const body = deps.body.trim();
+  if (!address || !subject || !body || ledger.sendState(node.id)?.sending) return 'skipped';
+  ledger.setSend(node.id, { sending: true, result: null, error: null });
+  deps.onChange?.();
+  try {
+    const res = await lifecycle({
+      op: 'message',
+      target: address.target,
+      subject,
+      body,
+      ...(address.environment !== 'local' ? { environment: address.environment } : {}),
+    });
+    ledger.setSend(node.id, { sending: false, result: res.ok ? 'sent' : 'failed', error: res.ok ? null : res.error });
+    return res.ok ? 'sent' : 'failed';
+  } catch (error) {
+    ledger.setSend(node.id, {
+      sending: false,
+      result: 'failed',
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return 'failed';
+  } finally {
     deps.onChange?.();
   }
 }
