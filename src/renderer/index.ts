@@ -51,6 +51,8 @@ export interface Renderer {
   onLifecycleAction: ((action: LifecycleAction) => void) | null;
   /** Programmatic select — same path as a click. */
   selectAgent(id: string | null): void;
+  /** One-shot ring pulse on a node, paired with a spoken announcement. */
+  announceNode(id: string | null): void;
   /** Currently selected agent id (debug/test seam). */
   selectedId(): string | null;
   /** Update the shell panel's lifecycle action row. */
@@ -385,6 +387,9 @@ export function createRenderer(root: HTMLElement, options: RendererOptions): Ren
     onLifecycleAction: null,
     selectAgent(id) {
       select(id);
+    },
+    announceNode(id) {
+      if (id) wheel.announceNode(id, performance.now());
     },
     selectedId() {
       return selected;

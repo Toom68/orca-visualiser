@@ -9,6 +9,7 @@ import { LifecycleLedger, parkAgent, resumeAgent } from './lifecycle';
 import { confirmAction } from './renderer/confirm';
 import { createTauriBridge } from './collector/bridge-tauri';
 import { agentName } from './renderer/format';
+import { createVoice } from './voice/voice';
 
 export interface App {
   destroy(): void;
@@ -141,18 +142,20 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
   };
 
   const pushLifecycleEvent = (node: AgentNode, text: string): void => {
-    renderer.pushEvents([
+    const events = [
       {
         id: `lifecycle:${node.id}:${Date.now()}`,
         seq: Date.now(),
         atMs: Date.now(),
-        type: 'state_changed',
-        tag: 'STATE',
+        type: 'state_changed' as const,
+        tag: 'STATE' as const,
         agentId: node.id,
         targetId: null,
         text: `${agentName(latestRaw, node.id) || node.id} — ${text}`,
       },
-    ]);
+    ];
+    renderer.pushEvents(events);
+    voice.pushEvents(events);
   };
 
   const requestPark = (node: AgentNode): void => {
@@ -211,6 +214,25 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
     onRecord: (size) => setRecord(size),
   });
 
+  /* ------------------------------------------------------------- voice */
+  // The voice is permanently off in the embed edition: `embed` makes every
+  // path an honest no-op and no control is ever mounted there.
+  const voice = createVoice({
+    embed: options.embed === true,
+    bridge: lifecycleBridge,
+    machineSettings: () => machineStatusProvider?.()?.settings ?? null,
+    onChange: (ui) => controls.update({ voice: { enabled: ui.enabled, volume: ui.volume, available: ui.available } }),
+    onAnnounce: (agentId) => renderer.announceNode(agentId),
+  });
+  if (!options.embed) {
+    const ui = voice.uiState();
+    controls.update({
+      voice: { enabled: ui.enabled, volume: ui.volume, available: ui.available },
+      onVoiceToggle: () => voice.setEnabled(!voice.uiState().enabled),
+      onVoiceVolume: (volume) => voice.setVolume(volume),
+    });
+  }
+
   const setRecord = (size: RecordChoice | null): void => {
     record = size;
     renderer.setRecord(size);
@@ -239,9 +261,11 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
         latestRaw = msg.state;
         refresh();
         applyFilter(latestRaw);
+        voice.setState(msg.state);
         break;
       case 'events':
         renderer.pushEvents(msg.events);
+        voice.pushEvents(msg.events);
         break;
       case 'shell':
         renderer.pushShell(msg.shell);
@@ -346,6 +370,7 @@ export function startApp(root: HTMLElement, initialMode: DataMode, capabilities?
       source?.stop();
       controls.unmount();
       musicStrip.destroy();
+      voice.destroy();
       renderer.destroy();
     },
   };

@@ -12,6 +12,7 @@ fn main() {
             "machine_settings",
             "save_machine_settings",
             "write_vizstate_snapshot",
+            "voice_speak",
             "now_playing_snapshot",
             "now_playing_control",
         ]));

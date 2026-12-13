@@ -18,6 +18,7 @@
     "allow-machine-settings",
     "allow-save-machine-settings",
     "allow-write-vizstate-snapshot",
+    "allow-voice-speak",
     "allow-now-playing-snapshot",
     "allow-now-playing-control"
   ]
